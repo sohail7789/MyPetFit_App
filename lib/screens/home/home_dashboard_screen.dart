@@ -7,6 +7,7 @@ import '../../analytics/models/assessment_cadence.dart';
 import '../../config/theme.dart';
 import '../../data/product_recommendations.dart';
 import '../../data/questions_data.dart';
+import '../../models/pending_auth_action.dart';
 import '../../models/pet_info.dart';
 import '../../models/product.dart';
 import '../../models/product_palette.dart';
@@ -21,6 +22,7 @@ import '../../widgets/app_card.dart';
 import '../../widgets/design_image.dart';
 import '../../widgets/paw_mark.dart';
 import '../../widgets/photo_slot.dart';
+import '../../widgets/sign_in_prompt.dart';
 
 /// Screen 30 — Home dashboard.
 class HomeDashboardScreen extends StatelessWidget {
@@ -72,7 +74,12 @@ class HomeDashboardScreen extends StatelessWidget {
                   const SizedBox(height: 14),
                   const _QuickActions(),
                   const SizedBox(height: 14),
-                  _RecommendationCard(quiz: quiz, petName: petName),
+                  // A guest is shown the range rather than picks: they have
+                  // no account report to personalise from.
+                  if (isGuest(context))
+                    const _OurProductsCard()
+                  else
+                    _RecommendationCard(quiz: quiz, petName: petName),
                   const SizedBox(height: 14),
                   _CategoryCard(quiz: quiz),
                 ],
@@ -145,6 +152,7 @@ class _Header extends StatelessWidget {
               ),
               _RoundAction(
                 semanticLabel: 'Notifications',
+                // Open to guests: the inbox holds no account data.
                 onTap: () => context.push(AppRoutes.inbox),
                 child: Icon(
                   Icons.notifications_none_rounded,
@@ -155,6 +163,7 @@ class _Header extends StatelessWidget {
               const SizedBox(width: 10),
               _RoundAction(
                 semanticLabel: 'Account',
+                // Open to guests: the screen gates its account-only rows.
                 onTap: () => context.go(AppRoutes.account),
                 child: Icon(
                   Icons.person_outline_rounded,
@@ -180,6 +189,10 @@ class _Header extends StatelessWidget {
   static String _ownerName(PetInfoProvider pets, AuthProvider auth) {
     final owner = pets.ownerInfo?.name.trim() ?? '';
     if (owner.isNotEmpty) return owner.split(' ').first;
+
+    // A guest has no account name, and "Welcome back" would claim a history
+    // they do not have.
+    if (auth.isGuest) return 'Welcome to MyPetFit';
 
     final account = auth.firstName.trim().isNotEmpty
         ? auth.firstName.trim()
@@ -1327,6 +1340,70 @@ class _RecommendationCard extends StatelessWidget {
   }
 }
 
+/// The general catalogue card a guest sees in place of recommendations.
+///
+/// The same carousel the recommendations use, fed the whole active
+/// catalogue in Firestore's own order — merchandising's order — rather than
+/// a pick list, under a heading that promises nothing personal.
+class _OurProductsCard extends StatelessWidget {
+  const _OurProductsCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final catalog = context.watch<ProductProvider>();
+    if (catalog.loading) return const _RecommendationSkeleton();
+
+    return AppCard(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Our Products',
+                  style: AppTheme.font(
+                    size: 14,
+                    weight: FontWeight.w800,
+                    color: context.c.ink,
+                  ),
+                ),
+              ),
+              if (catalog.products.isNotEmpty)
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => context.go(AppRoutes.shop),
+                  child: Text(
+                    'See all',
+                    style: AppTheme.font(
+                      size: 13,
+                      weight: FontWeight.w700,
+                      color: context.c.actionText,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 3),
+          Text(
+            catalog.products.isEmpty
+                ? (catalog.error == null
+                      ? 'Products will appear here once they are published.'
+                      : "Couldn't load products. Check your connection.")
+                : 'Supplements and care for every stage of life',
+            style: AppTheme.font(size: 12.5, color: context.c.body),
+          ),
+          if (catalog.products.isNotEmpty) ...[
+            const SizedBox(height: 13),
+            _ProductCarousel(products: catalog.products),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 /// Title, subtitle and whatever presentation the matches call for.
 class _RecommendationShell extends StatelessWidget {
   final String petName;
@@ -1943,7 +2020,15 @@ class _QuickActions extends StatelessWidget {
             icon: Icons.pets_outlined,
             label: 'My pets',
             semanticLabel: 'My pets',
-            onTap: () => context.push(AppRoutes.pets),
+            onTap: () {
+              if (requireAccount(
+                context,
+                const PendingAuthAction.open(AppRoutes.pets),
+                title: 'Sign in to manage your pets',
+              )) {
+                context.push(AppRoutes.pets);
+              }
+            },
           ),
         ),
         const SizedBox(width: 10),

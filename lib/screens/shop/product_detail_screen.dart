@@ -4,12 +4,14 @@ import 'package:provider/provider.dart';
 import '../../config/assets.dart';
 import '../../config/routes.dart';
 import '../../config/theme.dart';
+import '../../models/pending_auth_action.dart';
 import '../../models/product.dart';
 import '../../models/product_palette.dart';
 import '../../providers/cart_provider.dart';
 import '../../providers/product_provider.dart';
 import '../../widgets/app_button.dart';
 import '../../widgets/design_image.dart';
+import '../../widgets/sign_in_prompt.dart';
 import 'widgets/product_tile.dart';
 
 /// Screen 25 — product detail.
@@ -172,7 +174,21 @@ class ProductDetailScreen extends StatelessWidget {
                 ? AppButton(
                     label: 'Add to cart · ${formatPrice(product.price)}',
                     height: AppTheme.ctaHeightCompact,
-                    onPressed: () => cart.setQuantity(product, 1),
+                    // A guest is asked to sign in, then brought back here
+                    // with this product added — see [requireAccount].
+                    onPressed: () {
+                      if (!requireAccount(
+                        context,
+                        PendingAuthAction.addToCart(
+                          destination:
+                              '${AppRoutes.productDetail}/${product.id}',
+                          productId: product.id,
+                        ),
+                      )) {
+                        return;
+                      }
+                      cart.setQuantity(product, 1);
+                    },
                   )
                 : Row(
                     children: [
@@ -298,7 +314,9 @@ class _WhyCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'WHY IT’S IN THE PICKS',
+                  // A guest has no picks — the product is not here because
+                  // of any report of theirs.
+                  isGuest(context) ? 'WHAT IT’S FOR' : 'WHY IT’S IN THE PICKS',
                   style: AppTheme.font(
                     size: 12,
                     weight: FontWeight.w800,

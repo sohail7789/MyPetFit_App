@@ -243,8 +243,10 @@ class _SignInScreenState extends State<SignInScreen> {
                             InlineLink(
                               prefix: "Don't have an account?",
                               action: 'Sign up',
-                              onTap: () => context.go(AppRoutes.signUp),
+                              onTap: () => openSignUpFromSignIn(context),
                             ),
+                            const SizedBox(height: 14),
+                            const ContinueAsGuestButton(),
                           ],
                         ),
                       ),
@@ -257,6 +259,63 @@ class _SignInScreenState extends State<SignInScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Opens Create Account from Sign in.
+///
+/// A guest sent here by the sign-in prompt has the screen they came from
+/// underneath, so the swap replaces only this screen and Back still returns
+/// them to it. Everyone else gets the original behaviour.
+void openSignUpFromSignIn(BuildContext context) {
+  if (context.canPop()) {
+    context.pushReplacement(AppRoutes.signUp);
+  } else {
+    context.go(AppRoutes.signUp);
+  }
+}
+
+/// "Continue as Guest" — the secondary way into the app.
+///
+/// Sits under the sign-up link so Log In, the social buttons and Sign up
+/// keep their weight; this is a quiet outline, not a competing primary. For
+/// someone already browsing as a guest (sent here by the sign-in prompt) it
+/// is the way back to where they were.
+class ContinueAsGuestButton extends StatelessWidget {
+  const ContinueAsGuestButton({super.key});
+
+  Future<void> _continue(BuildContext context) async {
+    final auth = context.read<AuthProvider>();
+    if (auth.isGuest) {
+      auth.clearPendingAction();
+      context.backOr(AppRoutes.home);
+      return;
+    }
+    // Sign-in stays open to guests (they come back to it from the prompt),
+    // so the router will not move them on by itself.
+    await auth.continueAsGuest();
+    if (context.mounted) context.go(AppRoutes.home);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AppButton(
+          label: 'Continue as Guest',
+          variant: AppButtonVariant.outline,
+          height: 50,
+          onPressed: () => _continue(context),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Browse products and try the assessment — no account needed.',
+          textAlign: TextAlign.center,
+          style: AppTheme.font(size: 12.5, color: context.c.muted),
+        ),
+      ],
     );
   }
 }

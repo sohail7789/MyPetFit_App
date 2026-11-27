@@ -5,6 +5,7 @@ import '../../config/assets.dart';
 import '../../config/routes.dart';
 import '../../config/theme.dart';
 import '../../data/category_order.dart';
+import '../../models/pending_auth_action.dart';
 import '../../models/pet_info.dart';
 import '../../models/score_band.dart';
 import '../../models/score_result.dart';
@@ -16,6 +17,7 @@ import '../../widgets/app_button.dart';
 import '../../widgets/app_card.dart';
 import '../../widgets/design_image.dart';
 import '../../widgets/photo_slot.dart';
+import '../../widgets/sign_in_prompt.dart';
 
 /// Screen 23 — Fitness report card, and 23b/32b when opened from history.
 ///
@@ -361,6 +363,32 @@ class _ReportCardScreenState extends State<ReportCardScreen>
                     ),
                   ),
                   const SizedBox(height: _gapMd),
+                  // A guest's report lives only on this device until they
+                  // have an account to keep it in. Signing in carries it
+                  // across unchanged; nothing is rescored.
+                  if (isGuest(context)) ...[
+                    AppButton(
+                      label: 'Save report to your account',
+                      variant: AppButtonVariant.tinted,
+                      height: 52,
+                      onPressed: () => showSignInPrompt(
+                        context,
+                        action: PendingAuthAction.saveReport(
+                          destination: widget.isHistorical
+                              ? AppRoutes.pastReport(
+                                  QuizProvider.identityOf(result),
+                                )
+                              : AppRoutes.report,
+                          identity: QuizProvider.identityOf(result),
+                        ),
+                        title: 'Sign in to save your report',
+                        message:
+                            'Your results stay right here while you sign in '
+                            '— no need to retake the assessment.',
+                      ),
+                    ),
+                    const SizedBox(height: _gapSm),
+                  ],
                   _ShareButton(
                     busy: _sharing,
                     onPressed: _sharing ? null : () => _shareReport(result),
@@ -395,7 +423,9 @@ class _ReportCardScreenState extends State<ReportCardScreen>
               child: Column(
                 children: [
                   AppButton(
-                    label: 'See recommended products',
+                    label: isGuest(context)
+                        ? 'Browse our products'
+                        : 'See recommended products',
                     height: AppTheme.ctaHeightCompact,
                     onPressed: () => context.go(AppRoutes.shop),
                   ),

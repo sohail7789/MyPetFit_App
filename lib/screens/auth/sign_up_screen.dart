@@ -191,7 +191,11 @@ class _SignUpScreenState extends State<SignUpScreen> {
                           size: 44,
                           floating: true,
                           semanticLabel: 'Back',
-                          onPressed: () => context.go(AppRoutes.onboarding),
+                          // A guest sent here by the sign-in prompt goes
+                          // back to the screen they came from.
+                          onPressed: () => context.canPop()
+                              ? context.pop()
+                              : context.go(AppRoutes.onboarding),
                         ),
                       ),
                       const SizedBox(height: 20),
@@ -317,7 +321,11 @@ class _SignUpScreenState extends State<SignUpScreen> {
                           prefix: 'Already have an account?\n',
                           action: 'Log in',
                           align: TextAlign.left,
-                          onTap: () => context.go(AppRoutes.signIn),
+                          // Swapped in place for a guest, so Back still
+                          // leads to the screen they came from.
+                          onTap: () => context.canPop()
+                              ? context.pushReplacement(AppRoutes.signIn)
+                              : context.go(AppRoutes.signIn),
                         ),
                       ),
                     ],

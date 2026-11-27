@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../config/assets.dart';
 import '../../config/routes.dart';
 import '../../config/theme.dart';
+import '../../models/pending_auth_action.dart';
 import '../../providers/address_provider.dart';
 import '../../providers/app_startup_provider.dart';
 import '../../providers/auth_provider.dart';
@@ -17,10 +18,30 @@ import '../../services/reminder_scheduler.dart';
 import '../../widgets/app_button.dart';
 import '../../widgets/design_image.dart';
 import '../../widgets/settings_tile.dart';
+import '../../widgets/sign_in_prompt.dart';
 
 /// Screen 31 — Account.
+///
+/// Open to guests. Theme, language, reminders, the notifications inbox and
+/// the legal pages are device settings or public pages and work without an
+/// account. The rows that hold account data (profile, pets, orders,
+/// addresses, account deletion) ask a guest to sign in when tapped.
 class AccountScreen extends StatelessWidget {
   const AccountScreen({super.key});
+
+  /// Opens [route], asking a guest to sign in first.
+  ///
+  /// After sign-in the guest lands on [route], through the same pending
+  /// action every other gated button uses.
+  static void _openAccountRow(
+    BuildContext context,
+    String route,
+    String title,
+  ) {
+    if (requireAccount(context, PendingAuthAction.open(route), title: title)) {
+      context.push(route);
+    }
+  }
 
   Future<void> _logOut(BuildContext context) async {
     // Resolved before the first await so nothing reaches for a stale context.
@@ -83,6 +104,7 @@ class AccountScreen extends StatelessWidget {
     final auth = context.watch<AuthProvider>();
     final pets = context.watch<PetInfoProvider>();
     final petCount = pets.petCount;
+    final guest = isGuest(context);
 
     return Scaffold(
       backgroundColor: context.c.surface,
@@ -100,16 +122,24 @@ class AccountScreen extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(22, 16, 22, 24),
                 children: [
                   _ProfileCard(
-                    name: auth.displayName.trim().isEmpty
+                    name: guest
+                        ? 'Guest'
+                        : auth.displayName.trim().isEmpty
                         ? 'Your profile'
                         : auth.displayName,
-                    subtitle: [
-                      if (auth.email.isNotEmpty) auth.email,
-                      '$petCount ${petCount == 1 ? 'pet' : 'pets'}',
-                    ].join(' · '),
+                    subtitle: guest
+                        ? 'Browsing without an account'
+                        : [
+                            if (auth.email.isNotEmpty) auth.email,
+                            '$petCount ${petCount == 1 ? 'pet' : 'pets'}',
+                          ].join(' · '),
                     // The design's profile card carries an "Edit" link; it
                     // belongs on the owner profile, not My pets.
-                    onEdit: () => context.push(AppRoutes.ownerProfile),
+                    onEdit: () => _openAccountRow(
+                      context,
+                      AppRoutes.ownerProfile,
+                      'Sign in to view your profile',
+                    ),
                   ),
                   const SizedBox(height: 14),
                   SettingsGroup(
@@ -117,22 +147,38 @@ class AccountScreen extends StatelessWidget {
                       SettingsTile(
                         icon: Icons.person_outline_rounded,
                         label: 'Owner profile',
-                        onTap: () => context.push(AppRoutes.ownerProfile),
+                        onTap: () => _openAccountRow(
+                          context,
+                          AppRoutes.ownerProfile,
+                          'Sign in to view your profile',
+                        ),
                       ),
                       SettingsTile(
                         icon: Icons.pets_rounded,
                         label: 'My pets',
-                        onTap: () => context.push(AppRoutes.pets),
+                        onTap: () => _openAccountRow(
+                          context,
+                          AppRoutes.pets,
+                          'Sign in to manage your pets',
+                        ),
                       ),
                       SettingsTile(
                         icon: Icons.inventory_2_outlined,
                         label: 'Orders',
-                        onTap: () => context.push(AppRoutes.orders),
+                        onTap: () => _openAccountRow(
+                          context,
+                          AppRoutes.orders,
+                          'Sign in to see your orders',
+                        ),
                       ),
                       SettingsTile(
                         icon: Icons.location_on_outlined,
                         label: 'Delivery address',
-                        onTap: () => context.push(AppRoutes.addresses),
+                        onTap: () => _openAccountRow(
+                          context,
+                          AppRoutes.addresses,
+                          'Sign in to manage your addresses',
+                        ),
                       ),
                       SettingsTile(
                         icon: Icons.notifications_none_rounded,
@@ -191,17 +237,36 @@ class AccountScreen extends StatelessWidget {
                         icon: Icons.delete_outline_rounded,
                         label: 'Delete account',
                         destructive: true,
-                        onTap: () => context.push(AppRoutes.deleteAccount),
+                        onTap: () => _openAccountRow(
+                          context,
+                          AppRoutes.deleteAccount,
+                          'Sign in to manage your account',
+                        ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 14),
-                  AppButton(
-                    label: 'Log out',
-                    variant: AppButtonVariant.outline,
-                    height: 52,
-                    onPressed: () => _logOut(context),
-                  ),
+                  // A guest has no session to end. They get the way in
+                  // instead, through the same prompt as every gated action,
+                  // so its guest-report warning still applies.
+                  if (guest)
+                    AppButton(
+                      label: 'Log in or sign up',
+                      variant: AppButtonVariant.outline,
+                      height: 52,
+                      onPressed: () => showSignInPrompt(
+                        context,
+                        action: const PendingAuthAction.open(AppRoutes.account),
+                        title: 'Sign in to MyPetFit',
+                      ),
+                    )
+                  else
+                    AppButton(
+                      label: 'Log out',
+                      variant: AppButtonVariant.outline,
+                      height: 52,
+                      onPressed: () => _logOut(context),
+                    ),
                   const SizedBox(height: 14),
                   Text(
                     'MyPetFit v1.0 · Made with care for pets',

@@ -38,6 +38,7 @@ import '../screens/welcome/welcome_screen.dart';
 import '../providers/app_startup_provider.dart';
 import '../providers/pet_info_provider.dart';
 import '../screens/startup/startup_screen.dart';
+import '../widgets/sign_in_prompt.dart';
 
 /// Route table for the redesigned flow.
 ///
@@ -192,6 +193,69 @@ class AppRoutes {
     forgotPassword,
   };
 
+  /// Routes a guest may enter without an account.
+  ///
+  /// An allowlist rather than a list of what to block: a route added later
+  /// is closed to guests until someone decides otherwise, instead of open
+  /// until someone remembers. Everything here either reads public data (the
+  /// catalogue, the legal pages) or works on the device's own records (the
+  /// assessment and its report, which a guest owns and nobody else can see).
+  ///
+  /// The Account tab itself is here, along with the parts of it that are
+  /// device settings rather than account data: the notifications inbox,
+  /// reminder and language preferences. Those are stored on the device, and
+  /// the account screen asks for sign-in at each row that needs an account.
+  ///
+  /// Cart, checkout, orders, pets, addresses, the owner profile and account
+  /// deletion are absent on purpose. The screens that lead to them ask for
+  /// sign-in first with [showSignInPrompt]; this list is the backstop for
+  /// any path that does not, such as a deep link or a button nobody gated.
+  static const _guestRoutes = <String>{
+    account,
+    inbox,
+    reminders,
+    language,
+    signIn,
+    signUp,
+    forgotPassword,
+    home,
+    shop,
+    reportHistory,
+    report,
+    consent,
+    petInfo,
+    quiz,
+    scoring,
+    vetAlert,
+    support,
+    terms,
+    privacy,
+  };
+
+  /// Whether a guest may enter [location].
+  @visibleForTesting
+  static bool guestCanVisit(String location) =>
+      _guestRoutes.contains(location) ||
+      location.startsWith('$productDetail/') ||
+      location.startsWith('$report/history/');
+
+  /// The assessment's own preconditions, for guests and accounts alike.
+  ///
+  /// Consent first, then a pet: the questionnaire records its result against
+  /// the active pet, so reaching it with none produced a report that belonged
+  /// to nobody. The pet form is consent-gated in its turn and continues to
+  /// the questionnaire, so this only reorders the first run.
+  static String? _assessmentGate(
+    String location,
+    PetInfoProvider petInfoProvider,
+  ) {
+    if (_consentRequired.contains(location) && !petInfoProvider.consentGiven) {
+      return consentThen(location);
+    }
+    if (location == quiz && petInfoProvider.pets.isEmpty) return petInfo;
+    return null;
+  }
+
   static final _shellKey = GlobalKey<NavigatorState>();
 
   /// Routes that may not be entered until consent has been signed.
@@ -278,6 +342,14 @@ class AppRoutes {
         }
 
         if (!authProvider.isSignedIn) {
+          if (authProvider.isGuest) {
+            // A restored guest starts where browsing starts, not on the
+            // front door they already walked through.
+            if (location == welcome || location == onboarding) return home;
+            // No /startup either: there is no account to restore.
+            if (!guestCanVisit(location)) return signIn;
+            return _assessmentGate(location, petInfoProvider);
+          }
           // /startup means nothing signed out — it would sit there loading
           // data for nobody.
           return _publicRoutes.contains(location) ? null : signIn;
@@ -294,15 +366,21 @@ class AppRoutes {
         // /pet-info passes through here on the next pass and is turned into
         // the form, so the first run still collects it — but nobody is asked
         // merely for signing in.
-        if (_consentRequired.contains(location) &&
-            !petInfoProvider.consentGiven) {
-          return consentThen(location);
-        }
+        final gated = _assessmentGate(location, petInfoProvider);
+        if (gated != null) return gated;
 
         // Restored. Anyone still sitting on an entry route gets placed;
         // anywhere else is left alone, so this never yanks someone out of a
         // screen they navigated to themselves.
         if (location == startup || _publicRoutes.contains(location)) {
+          // A guest who signed in to do something goes back to it — the
+          // product they tapped Add on, the report they asked to save —
+          // rather than to the dashboard. Read, not taken: the app's
+          // pending-action runner finishes the action and clears it once
+          // this landing has happened, so a second pass through here cannot
+          // run it twice.
+          final pending = authProvider.pendingAction;
+          if (pending != null) return pending.destination;
           return landingFor(
             hasOwner: petInfoProvider.ownerInfo != null,
             hasPet: petInfoProvider.pets.isNotEmpty,
@@ -324,13 +402,17 @@ class AppRoutes {
           path: startup,
           builder: (context, state) => const StartupScreen(),
         ),
+        // Wrapped so a guest who backs out of either cancels what they were
+        // about to do — see [GuestBackOut].
         GoRoute(
           path: signIn,
-          builder: (context, state) => const SignInScreen(),
+          builder: (context, state) =>
+              const GuestBackOut(child: SignInScreen()),
         ),
         GoRoute(
           path: signUp,
-          builder: (context, state) => const SignUpScreen(),
+          builder: (context, state) =>
+              const GuestBackOut(child: SignUpScreen()),
         ),
         GoRoute(
           path: forgotPassword,

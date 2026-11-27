@@ -3,12 +3,14 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../../config/routes.dart';
 import '../../config/theme.dart';
+import '../../models/pending_auth_action.dart';
 import '../../models/product.dart';
 import '../../providers/cart_provider.dart';
 import '../../providers/pet_info_provider.dart';
 import '../../providers/product_provider.dart';
 import '../../providers/quiz_provider.dart';
 import '../../widgets/app_button.dart';
+import '../../widgets/sign_in_prompt.dart';
 import 'widgets/product_tile.dart';
 
 /// Screen 24 — recommended products.
@@ -37,10 +39,15 @@ class _ShopScreenState extends State<ShopScreen> {
     return [_all, ...categories];
   }
 
-  List<Product> _visible(List<Product> catalog, QuizProvider quiz) {
+  List<Product> _visible(
+    List<Product> catalog,
+    QuizProvider quiz, {
+    required bool guest,
+  }) {
     // Featured first once there's a score to justify calling them picks;
-    // without one the catalog stands on its own order.
-    final ordered = quiz.result == null
+    // without one the catalog stands on its own order. A guest always sees
+    // the catalogue's own order — their shop is "Our Products", not picks.
+    final ordered = guest || quiz.result == null
         ? catalog
         : [
             ...catalog.where((p) => p.featured),
@@ -59,10 +66,41 @@ class _ShopScreenState extends State<ShopScreen> {
     // The design personalises this ("Bruno's picks"); fall back to a neutral
     // heading before a pet profile exists.
     final pet = context.watch<PetInfoProvider>().activePet;
-    final heading = (pet?.name.trim().isNotEmpty ?? false)
+    // A guest has no account report to pick from, so their shop is the
+    // whole range under a general heading rather than "<pet>'s picks".
+    final guest = isGuest(context);
+    final heading = guest
+        ? 'Our Products'
+        : (pet?.name.trim().isNotEmpty ?? false)
         ? "${pet!.name}'s picks"
         : 'Recommended for you';
-    final products = _visible(catalog.products, quiz);
+    final products = _visible(catalog.products, quiz, guest: guest);
+
+    // Cart actions need an account; a guest is asked first and the action
+    // finishes after sign-in. See [requireAccount].
+    void openCart() {
+      if (requireAccount(
+        context,
+        const PendingAuthAction.open(AppRoutes.cart),
+      )) {
+        context.push(AppRoutes.cart);
+      }
+    }
+
+    void changeQuantity(Product product, int quantity) {
+      if (quantity > 0 &&
+          !requireAccount(
+            context,
+            PendingAuthAction.addToCart(
+              destination: AppRoutes.shop,
+              productId: product.id,
+              quantity: quantity,
+            ),
+          )) {
+        return;
+      }
+      cart.setQuantity(product, quantity);
+    }
 
     return Scaffold(
       backgroundColor: context.c.surface,
@@ -72,9 +110,10 @@ class _ShopScreenState extends State<ShopScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _Header(
+              overline: guest ? 'THE MYPETFIT RANGE' : 'PICKED FROM THE REPORT',
               heading: heading,
               cartCount: cart.totalItems,
-              onCart: () => context.push(AppRoutes.cart),
+              onCart: openCart,
             ),
             // Only worth showing once there is a catalog to filter.
             if (catalog.products.isNotEmpty)
@@ -117,17 +156,16 @@ class _ShopScreenState extends State<ShopScreen> {
                           onOpen: () => context.push(
                             '${AppRoutes.productDetail}/${product.id}',
                           ),
-                          onQuantityChanged: (q) =>
-                              cart.setQuantity(product, q),
+                          onQuantityChanged: (q) => changeQuantity(product, q),
                         );
                       },
                     ),
             ),
-            if (cart.totalItems > 0)
+            if (cart.totalItems > 0 && !guest)
               _ViewCartBar(
                 count: cart.totalItems,
                 subtotal: cart.totalPrice,
-                onTap: () => context.push(AppRoutes.cart),
+                onTap: openCart,
               ),
           ],
         ),
@@ -137,11 +175,13 @@ class _ShopScreenState extends State<ShopScreen> {
 }
 
 class _Header extends StatelessWidget {
+  final String overline;
   final String heading;
   final int cartCount;
   final VoidCallback onCart;
 
   const _Header({
+    required this.overline,
     required this.heading,
     required this.cartCount,
     required this.onCart,
@@ -158,7 +198,7 @@ class _Header extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'PICKED FROM THE REPORT',
+                  overline,
                   style: AppTheme.font(
                     size: 11,
                     weight: FontWeight.w700,

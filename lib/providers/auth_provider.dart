@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/pending_auth_action.dart';
 import '../services/auth_service.dart';
 
 class AuthProvider extends ChangeNotifier {
@@ -17,13 +18,35 @@ class AuthProvider extends ChangeNotifier {
       : _endSession = endSession;
 
   bool _isSignedIn = false;
+  bool _isGuest = false;
   bool _isLoaded = false;
   String _username = '';
   String _email = '';
   String _firstName = '';
   String _lastName = '';
+  PendingAuthAction? _pendingAction;
 
   bool get isSignedIn => _isSignedIn;
+
+  /// Browsing without an account.
+  ///
+  /// A guest has **no** Firebase session — not an anonymous one, not a
+  /// placeholder uid. That is the whole security model: every private
+  /// Firestore and Storage path is keyed on `request.auth.uid`, so a guest
+  /// simply has nothing to present, and [FirestoreService] raises
+  /// [NotSignedInException] for any account read or write. Guest access is a
+  /// routing decision, never an authentication one.
+  ///
+  /// Mutually exclusive with [isSignedIn]: signing in by any route ends it.
+  bool get isGuest => _isGuest && !_isSignedIn;
+
+  /// Neither signed in nor browsing as a guest — still at the front door.
+  bool get isUnauthenticated => !_isSignedIn && !_isGuest;
+
+  /// What a guest was doing when they were asked to sign in, if anything.
+  ///
+  /// See [PendingAuthAction] for why this lives in memory only.
+  PendingAuthAction? get pendingAction => _pendingAction;
 
   /// True once the persisted session has been read from disk. The router
   /// waits for this before applying auth-gate redirects.
@@ -47,6 +70,10 @@ class AuthProvider extends ChangeNotifier {
       try {
         final json = jsonDecode(raw) as Map<String, dynamic>;
         _isSignedIn = json['isSignedIn'] as bool? ?? false;
+        // Restored so a guest who closes the app comes back to browsing
+        // rather than to the sign-in wall. Only a flag: there is no guest
+        // credential or identity to restore, because there never was one.
+        _isGuest = !_isSignedIn && (json['isGuest'] as bool? ?? false);
         _username = json['username'] as String? ?? '';
         _email = json['email'] as String? ?? '';
         _firstName = json['firstName'] as String? ?? '';
@@ -58,6 +85,38 @@ class AuthProvider extends ChangeNotifier {
     _isLoaded = true;
     notifyListeners();
   }
+
+  /// Enters the app without an account.
+  ///
+  /// Creates nothing: no Firebase user, no anonymous session, no profile.
+  /// The router lets a guest into the public surfaces and asks for an
+  /// account at the point one is needed — see [requestSignIn].
+  Future<void> continueAsGuest() async {
+    if (_isSignedIn) return;
+    _isGuest = true;
+    _pendingAction = null;
+    await _persist();
+    notifyListeners();
+  }
+
+  /// Remembers what a guest was doing before they were sent to sign in.
+  ///
+  /// Replaces anything already pending: only the most recent intent is ever
+  /// honoured, so a cancelled sign-in followed by a different request cannot
+  /// replay the first one.
+  void requestSignIn(PendingAuthAction action) {
+    _pendingAction = action.hasSafeDestination ? action : null;
+  }
+
+  /// Removes and returns the pending action, so it runs exactly once.
+  PendingAuthAction? takePendingAction() {
+    final action = _pendingAction;
+    _pendingAction = null;
+    return action;
+  }
+
+  /// Drops the pending action — "Not now", or backing out of sign-in.
+  void clearPendingAction() => _pendingAction = null;
 
   Future<void> signIn(
     String email,
@@ -71,6 +130,7 @@ class AuthProvider extends ChangeNotifier {
     final user = credential.user!;
 
     _isSignedIn = true;
+    _isGuest = false;
     _email = user.email ?? '';
     _username = user.displayName ?? '';
     _firstName = '';
@@ -93,6 +153,7 @@ class AuthProvider extends ChangeNotifier {
     final user = credential.user!;
 
     _isSignedIn = true;
+    _isGuest = false;
     _email = user.email ?? '';
 
     final parts = (user.displayName ?? '').trim().split(' ');
@@ -117,6 +178,7 @@ class AuthProvider extends ChangeNotifier {
     final user = credential.user!;
 
     _isSignedIn = true;
+    _isGuest = false;
     _email = user.email ?? '';
 
     final parts = (user.displayName ?? '').trim().split(' ')
@@ -148,6 +210,7 @@ class AuthProvider extends ChangeNotifier {
     final user = credential.user!;
 
     _isSignedIn = true;
+    _isGuest = false;
     _username = username.trim();
     _email = user.email ?? '';
     _firstName = firstName.trim();
@@ -175,6 +238,8 @@ class AuthProvider extends ChangeNotifier {
     await (_endSession ?? AuthService.instance.signOut)();
 
     _isSignedIn = false;
+    _isGuest = false;
+    _pendingAction = null;
     _username = '';
     _email = '';
     _firstName = '';
@@ -190,6 +255,7 @@ class AuthProvider extends ChangeNotifier {
       _key,
       jsonEncode({
         'isSignedIn': _isSignedIn,
+        'isGuest': _isGuest && !_isSignedIn,
         'username': _username,
         'email': _email,
         'firstName': _firstName,

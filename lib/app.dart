@@ -3,13 +3,20 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'config/routes.dart';
 import 'config/theme.dart';
+import 'models/pending_auth_action.dart';
 import 'providers/auth_provider.dart';
+import 'providers/cart_provider.dart';
+import 'providers/product_provider.dart';
+import 'providers/quiz_provider.dart';
+import 'providers/reminders_provider.dart';
+import 'services/reminder_scheduler.dart';
 import 'providers/onboarding_provider.dart';
 import 'providers/theme_provider.dart';
 import 'providers/app_startup_provider.dart';
 import 'providers/firebase_startup_provider.dart';
 import 'providers/pet_info_provider.dart';
 import 'screens/startup/firebase_unavailable_screen.dart';
+import 'services/pending_action_effects.dart';
 
 /// The app, gated on Firebase actually being available.
 ///
@@ -49,18 +56,143 @@ class _RoutedApp extends StatefulWidget {
 
 class _MyPetFitAppState extends State<_RoutedApp> {
   late final GoRouter _router;
+  final _messenger = GlobalKey<ScaffoldMessengerState>();
+
+  late final AuthProvider _auth;
+  late final AppStartupProvider _startup;
+
+  /// Whether the last state seen was a guest, so the moment a guest becomes
+  /// an account can be told apart from an ordinary launch.
+  bool _wasGuest = false;
+
+  /// The pets that existed while browsing as a guest, captured at the
+  /// instant of sign-in — before the account's own pets are restored on top
+  /// of them. Their reports are the ones to carry into the account.
+  Set<String>? _guestPetIds;
+
+  /// The pending action already acted on, so a second notification for the
+  /// same sign-in cannot add the same product twice.
+  PendingAuthAction? _handled;
 
   @override
   void initState() {
     super.initState();
+    _auth = context.read<AuthProvider>();
+    _startup = context.read<AppStartupProvider>();
     // Built once with the live providers. The router listens to both itself
     // (refreshListenable) and re-evaluates redirects whenever either notifies.
     _router = AppRoutes.build(
-      authProvider: context.read<AuthProvider>(),
+      authProvider: _auth,
       onboardingProvider: context.read<OnboardingProvider>(),
-      appStartupProvider: context.read<AppStartupProvider>(),
+      appStartupProvider: _startup,
       petInfoProvider: context.read<PetInfoProvider>(),
     );
+    _auth.addListener(_onSessionChanged);
+    _startup.addListener(_onSessionChanged);
+  }
+
+  @override
+  void dispose() {
+    _auth.removeListener(_onSessionChanged);
+    _startup.removeListener(_onSessionChanged);
+    super.dispose();
+  }
+
+  /// Finishes what a guest started once they have an account.
+  ///
+  /// Runs only after [AppStartupProvider] reports the account restored, so
+  /// the cart and reports it touches belong to the account that just signed
+  /// in. Nothing here signs anyone in or decides where they land first —
+  /// the router does that, sending them to the pending destination.
+  void _onSessionChanged() {
+    if (_auth.isGuest) {
+      _wasGuest = true;
+      return;
+    }
+
+    if (_auth.isSignedIn && _wasGuest) {
+      _wasGuest = false;
+      // What a guest did on this device goes into the account only when
+      // they asked for it, by choosing Save report. Any other sign-in —
+      // from Add to cart, the cart, Account — starts the account clean.
+      if (PendingAuthAction.keepsGuestData(_auth.pendingAction)) {
+        _guestPetIds = {
+          for (final pet in context.read<PetInfoProvider>().pets) pet.id,
+        };
+      } else {
+        _discardGuestData();
+      }
+    }
+
+    if (!_auth.isSignedIn || !_startup.isReady) return;
+
+    // The guest's pets reach the account through the startup reconcile like
+    // any record created offline; their reports need asking for, because
+    // results are only ever written to the cloud when they are scored.
+    final guestPets = _guestPetIds;
+    _guestPetIds = null;
+    if (guestPets != null) {
+      final quiz = context.read<QuizProvider>();
+      for (final id in guestPets) {
+        quiz.syncAssessmentsFor(id);
+      }
+    }
+
+    final action = _auth.pendingAction;
+    if (action == null || identical(action, _handled)) return;
+    _handled = action;
+
+    // After the frame, so the router has finished landing on the
+    // destination before the action is cleared from under it.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _finish(action));
+  }
+
+  /// Clears the guest's on-device pet, consent, assessments and reminder.
+  ///
+  /// Must run at the instant of sign-in, before the account is restored:
+  /// the startup reconcile uploads every device-only pet and consent it
+  /// finds, which is exactly how guest data would otherwise reach an account
+  /// that never asked for it. Both resets clear memory synchronously before
+  /// their first await, so the restore that follows a frame later sees
+  /// nothing of the guest's.
+  ///
+  /// The same set of resets sign-out performs, for the same reason: this is
+  /// per-person state on a shared device.
+  void _discardGuestData() {
+    context.read<PetInfoProvider>().reset();
+    context.read<QuizProvider>().resetAll();
+    context.read<ReminderScheduler>().cancelAll();
+    context.read<RemindersProvider>().reset();
+  }
+
+  void _finish(PendingAuthAction action) {
+    if (!mounted) return;
+    var note = completePendingAdd(
+      action,
+      context.read<CartProvider>(),
+      context.read<ProductProvider>().products,
+    );
+
+    if (action.saveReportIdentity != null) {
+      note = 'Your report has been added to your account';
+    }
+
+    if (_router.routerDelegate.currentConfiguration.uri.path !=
+        action.destination) {
+      _router.go(action.destination);
+    }
+
+    // Cleared a frame later still, by which point the destination is the
+    // current location and no redirect will read it again.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (identical(_auth.pendingAction, action)) _auth.clearPendingAction();
+    });
+
+    if (note != null) {
+      _messenger.currentState?.showSnackBar(
+        SnackBar(content: Text(note), behavior: SnackBarBehavior.floating),
+      );
+    }
   }
 
   @override
@@ -77,6 +209,7 @@ class _MyPetFitAppState extends State<_RoutedApp> {
       darkTheme: AppTheme.dark,
       themeMode: themeMode,
       routerConfig: _router,
+      scaffoldMessengerKey: _messenger,
       // Android's Display size and Font size settings both feed textScaler,
       // and Samsung's One UI ships several steps above 1.0. Every layout here
       // flexes, but past ~1.3 the dense screens (assessment options, product

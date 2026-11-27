@@ -361,6 +361,30 @@ class QuizProvider extends ChangeNotifier with CloudSync {
     return result;
   }
 
+  /// Queues every stored result for [petId] for upload to the signed-in
+  /// account.
+  ///
+  /// For the guest who signs in: results scored without an account were
+  /// kept on the device, and their cloud write was dropped because there was
+  /// no session to write under. This sends them now that there is one.
+  ///
+  /// Goes through exactly the write [calculateResult] uses — the same
+  /// deterministic document id per result — so a record the cloud already
+  /// holds is overwritten with itself rather than duplicated, and calling
+  /// this twice is harmless. Nothing is rescored.
+  ///
+  /// Returns how many results were queued.
+  int syncAssessmentsFor(String petId) {
+    final theirs = historyFor(petId);
+    for (final result in theirs) {
+      queueSync(
+        'assessment-${result.completedAt.toIso8601String()}',
+        () => _firestore.saveAssessment(petId, result),
+      );
+    }
+    return theirs.length;
+  }
+
   /// Keeps [maxHistory] per pet rather than across the whole list, so a
   /// household with several pets doesn't push one pet's reports out by
   /// assessing another.
