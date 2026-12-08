@@ -149,7 +149,7 @@ const List<QuestionCategory> healthCategories = [
         text: "How would you describe your pet's typical behaviour?",
         answers: [
           Answer(id: 'c4q1a', text: 'Lethargic', score: 0),
-          Answer(id: 'c4q1b', text: 'Aggressive', score: 4),
+          Answer(id: 'c4q1b', text: 'Aggressive', score: 6),
           Answer(id: 'c4q1c', text: 'Anxious', score: 6),
           Answer(id: 'c4q1d', text: 'Calm', score: 10),
         ],
@@ -215,9 +215,9 @@ const List<QuestionCategory> healthCategories = [
         id: 'c5q1',
         text: 'How many hours does your pet sleep per 24 hours?',
         answers: [
-          Answer(id: 'c5q1a', text: 'More than 14 hours', score: 2),
-          Answer(id: 'c5q1b', text: '10–14 hours', score: 4),
-          Answer(id: 'c5q1c', text: 'Less than 10 hours', score: 6),
+          Answer(id: 'c5q1a', text: 'More than 14 hours', score: 4),
+          Answer(id: 'c5q1b', text: '10–14 hours', score: 6),
+          Answer(id: 'c5q1c', text: 'Less than 10 hours', score: 2),
         ],
       ),
       Question(
@@ -232,8 +232,10 @@ const List<QuestionCategory> healthCategories = [
         id: 'c5q3',
         text: 'How many meals does your pet receive per day?',
         answers: [
-          Answer(id: 'c5q3a', text: 'Irregular', score: 4),
-          Answer(id: 'c5q3b', text: '3 meals', score: 6),
+          Answer(id: 'c5q3a', text: 'Irregular', score: 2),
+          Answer(id: 'c5q3b', text: '3 meals', score: 8),
+          Answer(id: 'c5q3c', text: '2 meals', score: 10),
+          Answer(id: 'c5q3d', text: '1 meal', score: 6),
         ],
       ),
       Question(
@@ -242,6 +244,12 @@ const List<QuestionCategory> healthCategories = [
         answers: [
           Answer(id: 'c5q4a', text: 'Non-prescribed, irregular food', score: 2),
           Answer(id: 'c5q4b', text: 'Prescribed pet food', score: 8),
+          Answer(id: 'c5q4c', text: 'Home made food', score: 4),
+          Answer(
+            id: 'c5q4d',
+            text: 'Prescribed pet food and home made food',
+            score: 6,
+          ),
         ],
       ),
       Question(
@@ -275,19 +283,12 @@ const List<QuestionCategory> healthCategories = [
       Question(
         id: 'c6q2',
         text: 'Do you give any gut-support products?',
+        followLabel: 'Which gut-support products',
+        followHint: 'Prebiotics, postbiotics, digestive enzymes, fibres',
         answers: [
-          Answer(id: 'c6q2a', text: 'None', score: 2),
-          Answer(
-            id: 'c6q2b',
-            text: 'Fibre supplements (pumpkin, beet pulp, inulin)',
-            score: 4,
-          ),
-          Answer(
-            id: 'c6q2c',
-            text: 'Digestive enzymes (papain, bromelain)',
-            score: 6,
-          ),
-          Answer(id: 'c6q2d', text: 'Probiotics (curd and similar)', score: 8),
+          Answer(id: 'c6q2e', text: 'Yes, regularly', score: 10),
+          Answer(id: 'c6q2f', text: 'Occasionally', score: 4),
+          Answer(id: 'c6q2g', text: 'No, never', score: 0),
         ],
       ),
       Question(
@@ -357,8 +358,8 @@ const List<QuestionCategory> healthCategories = [
         answers: [
           Answer(id: 'c7q2a', text: 'Obese or heavy', score: 2),
           Answer(id: 'c7q2b', text: 'Slightly overweight', score: 5),
-          Answer(id: 'c7q2c', text: 'Ideal and well-proportioned', score: 7),
-          Answer(id: 'c7q2d', text: 'Lean and muscular', score: 8),
+          Answer(id: 'c7q2c', text: 'Ideal and well-proportioned', score: 8),
+          Answer(id: 'c7q2d', text: 'Lean and muscular', score: 7),
         ],
       ),
       Question(
@@ -420,18 +421,25 @@ const List<QuestionCategory> healthCategories = [
         followLabel: 'Date of last vaccination',
         followHint: 'DD / MM / YYYY',
         answers: [
-          Answer(id: 'c8q1a', text: 'Yes', score: 10),
-          Answer(id: 'c8q1b', text: 'No', score: 2),
+          Answer(
+            id: 'c8q1a',
+            text: 'Regularly vaccinated (DHPPi+L4, ARV, Corona, K.Cough)',
+            score: 10,
+          ),
+          Answer(id: 'c8q1c', text: 'Irregularly vaccinated', score: 4),
+          Answer(id: 'c8q1b', text: 'Unvaccinated', score: 0),
         ],
       ),
       Question(
         id: 'c8q2',
         text: 'Is regular deworming and flea or tick control being followed?',
-        followLabel: 'Date of last deworming',
-        followHint: 'DD / MM / YYYY',
+        followLabel: 'Date of last deworming / flea-tick treatment and brand',
+        followHint: 'DD / MM / YYYY — product brand',
         answers: [
-          Answer(id: 'c8q2a', text: 'Yes', score: 10),
-          Answer(id: 'c8q2b', text: 'No', score: 4),
+          Answer(id: 'c8q2a', text: 'Yes, both regularly', score: 10),
+          Answer(id: 'c8q2c', text: 'Only regular deworming', score: 6),
+          Answer(id: 'c8q2d', text: 'Only regular flea or tick control', score: 4),
+          Answer(id: 'c8q2b', text: 'No', score: 0),
         ],
       ),
       Question(
@@ -448,12 +456,12 @@ const List<QuestionCategory> healthCategories = [
         answers: [
           Answer(
             id: 'c8q4a',
-            text: 'Major surgery (head, gastric, internal organs)',
+            text: 'Major surgery (head, gastric, internal organs, limb fractures)',
             score: 4,
           ),
           Answer(
             id: 'c8q4b',
-            text: 'Minor surgery (limb fractures, wounds)',
+            text: 'Minor surgery (lacerated wound suturing)',
             score: 6,
           ),
           Answer(id: 'c8q4c', text: 'None', score: 6),

@@ -49,10 +49,12 @@ void main() {
       expect(multi.single.answers.length, 6);
     });
 
-    test('follow-up fields sit on the six questions the design marks', () {
+    test('follow-up fields sit on the seven questions the design marks', () {
+      // The approved client questionnaire added the gut-support follow-up
+      // (c6q2) to the original six.
       expect(
         allQuestions.where((q) => q.hasFollowUp).map((q) => q.id).toList(),
-        ['c5q5', 'c8q1', 'c8q2', 'c8q6', 'c9q4', 'c9q5'],
+        ['c5q5', 'c6q2', 'c8q1', 'c8q2', 'c8q6', 'c9q4', 'c9q5'],
       );
     });
   });
