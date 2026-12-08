@@ -38,6 +38,7 @@ import '../screens/welcome/welcome_screen.dart';
 import '../providers/app_startup_provider.dart';
 import '../providers/pet_info_provider.dart';
 import '../screens/startup/startup_screen.dart';
+import '../widgets/back_fallback.dart';
 import '../widgets/sign_in_prompt.dart';
 
 /// Route table for the redesigned flow.
@@ -422,8 +423,10 @@ class AppRoutes {
         // ---- Assessment -------------------------------------------------
         GoRoute(
           path: consent,
-          builder: (context, state) =>
-              ConsentScreen(next: state.uri.queryParameters['next']),
+          builder: (context, state) => BackFallback(
+            fallback: home,
+            child: ConsentScreen(next: state.uri.queryParameters['next']),
+          ),
         ),
         GoRoute(
           path: ownerInfo,
@@ -431,7 +434,8 @@ class AppRoutes {
         ),
         GoRoute(
           path: petInfo,
-          builder: (context, state) => const PetInfoScreen(),
+          builder: (context, state) =>
+              const BackFallback(fallback: home, child: PetInfoScreen()),
         ),
         GoRoute(path: quiz, builder: (context, state) => const QuizScreen()),
         GoRoute(

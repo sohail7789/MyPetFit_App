@@ -105,9 +105,40 @@ class _ReportCardScreenState extends State<ReportCardScreen>
     if (mounted) setState(() => _canPrint = can);
   }
 
+  /// For a guest, asks them to sign in before the PDF leaves the app.
+  ///
+  /// The report as it is now (with its pet and owner) travels with the
+  /// pending action, so the PDF they asked for opens right after sign-in
+  /// even though signing in from here clears the guest's on-device data.
+  /// Returns true when the caller should stop.
+  bool _guestMustSignIn(ScoreResult result, ReportExportKind kind) {
+    if (!isGuest(context, listen: false)) return false;
+
+    final pets = context.read<PetInfoProvider>();
+    showSignInPrompt(
+      context,
+      action: PendingAuthAction.exportReport(
+        destination: AppRoutes.home,
+        export: PendingReportExport(
+          kind: kind,
+          result: result,
+          pet: _petFor(result, pets),
+          owner: pets.ownerInfo,
+        ),
+      ),
+      title: kind == ReportExportKind.print
+          ? 'Sign in to print your report'
+          : 'Sign in to download your report',
+      message: 'Create a free account or log in to get this report '
+          'as a PDF.',
+    );
+    return true;
+  }
+
   /// Sends the same document [share] would send to the print dialog.
   Future<void> _printReport(ScoreResult result) async {
     if (_printing) return;
+    if (_guestMustSignIn(result, ReportExportKind.print)) return;
     setState(() => _printing = true);
 
     final pets = context.read<PetInfoProvider>();
@@ -213,6 +244,7 @@ class _ReportCardScreenState extends State<ReportCardScreen>
   /// can go to the vet over WhatsApp, mail, Drive — whatever the owner uses.
   Future<void> _shareReport(ScoreResult result) async {
     if (_sharing) return;
+    if (_guestMustSignIn(result, ReportExportKind.share)) return;
     setState(() => _sharing = true);
 
     final pets = context.read<PetInfoProvider>();

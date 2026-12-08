@@ -79,10 +79,10 @@ extension ScoreBand on HealthCategory {
   String get bandAdvice => switch (this) {
         HealthCategory.critical =>
           'Book a veterinary consultation this week. Bring this report card; '
-              'the lowest categories below show what to raise first.',
+              'the lowest categories in the breakdown show what to raise first.',
         HealthCategory.needsImprovement =>
-          'Pick the two lowest categories below and change one habit in each '
-              'for a month, then retake the assessment.',
+          'Pick the two lowest categories in the breakdown and change one '
+              'habit in each for a month, then retake the assessment.',
         HealthCategory.good =>
           'Hold the current routine and target your lowest category. Retake in '
               '3 months to confirm the trend.',

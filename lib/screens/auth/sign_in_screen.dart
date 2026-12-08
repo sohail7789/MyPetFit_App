@@ -300,22 +300,11 @@ class ContinueAsGuestButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        AppButton(
-          label: 'Continue as Guest',
-          variant: AppButtonVariant.outline,
-          height: 50,
-          onPressed: () => _continue(context),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          'Browse products and try the assessment — no account needed.',
-          textAlign: TextAlign.center,
-          style: AppTheme.font(size: 12.5, color: context.c.muted),
-        ),
-      ],
+    return AppButton(
+      label: 'Continue as Guest',
+      variant: AppButtonVariant.outline,
+      height: 50,
+      onPressed: () => _continue(context),
     );
   }
 }

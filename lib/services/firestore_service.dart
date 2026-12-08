@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import '../models/address.dart';
 import '../models/consent_state.dart';
 import '../models/owner_profile.dart';
@@ -18,6 +19,28 @@ class NotSignedInException implements Exception {
 
   @override
   String toString() => 'NotSignedInException: no authenticated user';
+}
+
+/// The catalogue could not be read from the server and the device holds
+/// no copy of it.
+class CatalogUnavailableException implements Exception {
+  const CatalogUnavailableException();
+
+  @override
+  String toString() =>
+      'CatalogUnavailableException: offline with no cached catalogue';
+}
+
+/// Refuses an empty catalogue that came from the device cache.
+///
+/// Offline, Firestore answers `get()` from its cache instead of failing, and
+/// on a device that has never loaded the shop that cache is empty. Passed
+/// through, it read as "No products yet — check back once products have been
+/// published", which is untrue: the catalogue simply could not be reached.
+/// An empty answer from the server is the genuine empty state, and passes.
+@visibleForTesting
+void checkCatalogSnapshot({required bool isEmpty, required bool fromCache}) {
+  if (isEmpty && fromCache) throw const CatalogUnavailableException();
 }
 
 class FirestoreService {
@@ -46,6 +69,11 @@ class FirestoreService {
         .collection('products')
         .where('active', isEqualTo: true)
         .get();
+
+    checkCatalogSnapshot(
+      isEmpty: snapshot.docs.isEmpty,
+      fromCache: snapshot.metadata.isFromCache,
+    );
 
     return snapshot.docs
         .map((doc) => Product.fromMap(doc.id, doc.data()))

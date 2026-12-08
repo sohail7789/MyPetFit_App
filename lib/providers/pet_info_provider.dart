@@ -289,7 +289,18 @@ class PetInfoProvider extends ChangeNotifier with CloudSync {
     // write lost to process death is recovered: nothing replays a queue,
     // the timestamps simply say local is ahead.
     for (final pending in outcome.toUpload) {
-      queueSync('owner', () => _firestore.saveOwnerProfile(_profileOf(pending)));
+      queueSync('owner', () async {
+        // Storage first, as in [setOwnerInfo]: never a device path in the
+        // cloud copy.
+        final photo = await _durablePhoto(
+          pending.photoPath,
+          _uploader.uploadOwnerPhoto,
+        );
+        _adoptOwnerPhoto(photo);
+        await _firestore.saveOwnerProfile(
+          _profileOf(pending.copyWith(photoPath: photo)),
+        );
+      });
     }
   }
 
@@ -345,8 +356,11 @@ class PetInfoProvider extends ChangeNotifier with CloudSync {
     await _persist();
     notifyListeners();
 
+    // Through the same photo upload add/edit use: a pet created offline or
+    // as a guest still holds a device path, and writing that path to the
+    // cloud is what left unusable photo references in Firestore.
     for (final pending in outcome.toUpload) {
-      queueSync('pet-${pending.id}', () => _firestore.savePet(pending));
+      queueSync('pet-${pending.id}', () => _savePetWithPhoto(pending));
     }
   }
 
@@ -479,6 +493,33 @@ class PetInfoProvider extends ChangeNotifier with CloudSync {
     _consentRecord = null;
     _consentUpdatedAt = null;
     notifyListeners();
+  }
+
+  /// Keeps only the pet [petId] (and the consent the guest signed for it),
+  /// dropping every other pet, any owner record and every queued write.
+  /// A null or unknown [petId] keeps no pet at all.
+  ///
+  /// For the guest who chose Save report: only the pet that report is about
+  /// goes into the account. Memory is pruned synchronously, before anything
+  /// awaits, so the account restore that runs after sign-in — which uploads
+  /// every device-only pet it finds — never sees the pets being dropped.
+  void retainOnlyPet(String? petId) {
+    clearPendingSyncs();
+    final kept = _pets.where((p) => p.id == petId).toList();
+    _pets
+      ..clear()
+      ..addAll(kept);
+    _activePetIndex = 0;
+    // A guest cannot create an owner record; if one is somehow here it was
+    // not part of the report they asked to save.
+    _ownerInfo = null;
+    if (kept.isEmpty) {
+      _consentGiven = false;
+      _consentRecord = null;
+      _consentUpdatedAt = null;
+    }
+    notifyListeners();
+    unawaited(_persist());
   }
 
   /// Wipe both in-memory state and the persisted key. Called on sign-out.

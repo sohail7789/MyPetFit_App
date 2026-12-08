@@ -134,7 +134,7 @@ class FirestoreAddressRepository implements AddressRepository {
       }
       // The account has no book yet. A device that already holds one is a
       // pre-Firestore install: hand it up so the next save promotes it.
-      return _cache.load();
+      return await _cache.load();
     } on NotSignedInException {
       return _cache.load();
     } catch (_) {

@@ -32,3 +32,19 @@ String? completePendingAdd(
   cart.setQuantity(product, action.quantity);
   return 'Added ${product.name} to your cart';
 }
+
+/// Opens the report PDF a guest asked for, once they have an account.
+///
+/// [export] does the platform work (share sheet or print dialog); it is a
+/// parameter so the rule can be tested without either. Returns whether
+/// there was an export to run. The caller guards against running the same
+/// action twice, as it does for the cart.
+Future<bool> completePendingExport(
+  PendingAuthAction action,
+  Future<void> Function(PendingReportExport export) export,
+) async {
+  final pending = action.reportExport;
+  if (pending == null) return false;
+  await export(pending);
+  return true;
+}

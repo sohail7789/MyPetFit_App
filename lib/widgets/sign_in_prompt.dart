@@ -80,6 +80,11 @@ Future<SignInPromptChoice?> showSignInPrompt(
   // is never a surprise.
   final warnReportLost =
       !PendingAuthAction.keepsGuestData(action) && _guestHasReport(context);
+  // Exporting still delivers the PDF, so the notice says so rather than
+  // reading as though the report were simply lost.
+  final notice = action.reportExport != null
+      ? kGuestReportExportNotice
+      : kGuestReportNotKeptNotice;
 
   SignInPromptChoice? choice;
   try {
@@ -95,6 +100,7 @@ Future<SignInPromptChoice?> showSignInPrompt(
           title: title,
           message: message,
           warnReportLost: warnReportLost,
+          notice: notice,
         ),
       ),
     );
@@ -130,6 +136,12 @@ bool _guestHasReport(BuildContext context) {
 const kGuestReportNotKeptNotice =
     'Your guest assessment isn’t kept when you sign in from here. To keep '
     'it, open your report and tap Save report first.';
+
+/// The line shown when a guest exports a report they have not saved: the
+/// PDF still opens after sign-in, but the assessment is not kept.
+const kGuestReportExportNotice =
+    'Your PDF opens as soon as you sign in. The assessment itself isn’t '
+    'kept in your account — to keep it, tap Save report first.';
 
 /// Holds [_promptOpen] for exactly as long as the sheet exists.
 ///
@@ -186,14 +198,18 @@ class SignInPromptSheet extends StatelessWidget {
   final String title;
   final String? message;
 
-  /// Shows [kGuestReportNotKeptNotice] above the buttons.
+  /// Shows [notice] above the buttons.
   final bool warnReportLost;
+
+  /// What the warning says when [warnReportLost] is set.
+  final String notice;
 
   const SignInPromptSheet({
     super.key,
     this.title = kSignInPromptCartTitle,
     this.message,
     this.warnReportLost = false,
+    this.notice = kGuestReportNotKeptNotice,
   });
 
   @override
@@ -251,7 +267,7 @@ class SignInPromptSheet extends StatelessWidget {
                   borderRadius: BorderRadius.circular(14),
                 ),
                 child: Text(
-                  kGuestReportNotKeptNotice,
+                  notice,
                   textAlign: TextAlign.center,
                   style: AppTheme.font(
                     size: 12.5,

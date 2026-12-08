@@ -38,6 +38,24 @@ class ProductDetailScreen extends StatelessWidget {
                   valueColor:
                       AlwaysStoppedAnimation<Color>(context.c.action),
                 )
+              : catalog.error != null
+              // The catalogue failed to load, so "not found" would be a
+              // guess; offer the same retry the shop does.
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      "Couldn't load this product",
+                      style: context.t.bodyText,
+                    ),
+                    const SizedBox(height: 12),
+                    TextButton(
+                      onPressed: () =>
+                          context.read<ProductProvider>().loadProducts(),
+                      child: const Text('Try again'),
+                    ),
+                  ],
+                )
               : Text('Product not found', style: context.t.bodyText),
         ),
       );

@@ -16,7 +16,10 @@ import 'providers/app_startup_provider.dart';
 import 'providers/firebase_startup_provider.dart';
 import 'providers/pet_info_provider.dart';
 import 'screens/startup/firebase_unavailable_screen.dart';
+import 'services/app_sharer.dart';
+import 'services/crash_reporter.dart';
 import 'services/pending_action_effects.dart';
+import 'services/report_pdf.dart';
 
 /// The app, gated on Firebase actually being available.
 ///
@@ -87,6 +90,13 @@ class _MyPetFitAppState extends State<_RoutedApp> {
       appStartupProvider: _startup,
       petInfoProvider: context.read<PetInfoProvider>(),
     );
+    // Seeded from the current state, not only from later notifications.
+    // When Firebase failed at launch and came up on a retry, this widget is
+    // built after a restored guest session has already loaded and been
+    // announced; starting from false, the guest's next sign-in looked like
+    // an ordinary launch, nothing was discarded, and the account restore
+    // uploaded the guest's pet and consent into that account.
+    _wasGuest = _auth.isGuest;
     _auth.addListener(_onSessionChanged);
     _startup.addListener(_onSessionChanged);
   }
@@ -115,10 +125,9 @@ class _MyPetFitAppState extends State<_RoutedApp> {
       // What a guest did on this device goes into the account only when
       // they asked for it, by choosing Save report. Any other sign-in —
       // from Add to cart, the cart, Account — starts the account clean.
-      if (PendingAuthAction.keepsGuestData(_auth.pendingAction)) {
-        _guestPetIds = {
-          for (final pet in context.read<PetInfoProvider>().pets) pet.id,
-        };
+      final pending = _auth.pendingAction;
+      if (PendingAuthAction.keepsGuestData(pending)) {
+        _guestPetIds = _keepOnlySavedReport(pending!.saveReportIdentity!);
       } else {
         _discardGuestData();
       }
@@ -147,6 +156,19 @@ class _MyPetFitAppState extends State<_RoutedApp> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _finish(action));
   }
 
+  /// Narrows the guest's device data to the one report they chose to save
+  /// and the pet it belongs to, and returns that pet's id for the upload.
+  ///
+  /// Save report is a request about *that* report. Other pets the guest
+  /// added, and their other assessments, are dropped here — synchronously,
+  /// before the account restore runs — so the restore uploads only what was
+  /// asked for. If the report cannot be found, nothing at all is kept.
+  Set<String> _keepOnlySavedReport(String identity) {
+    final petId = context.read<QuizProvider>().retainOnlyReport(identity);
+    context.read<PetInfoProvider>().retainOnlyPet(petId);
+    return {?petId};
+  }
+
   /// Clears the guest's on-device pet, consent, assessments and reminder.
   ///
   /// Must run at the instant of sign-in, before the account is restored:
@@ -173,8 +195,12 @@ class _MyPetFitAppState extends State<_RoutedApp> {
       context.read<ProductProvider>().products,
     );
 
-    if (action.saveReportIdentity != null) {
-      note = 'Your report has been added to your account';
+    final saved = action.saveReportIdentity;
+    if (saved != null) {
+      note = context.read<QuizProvider>().reportByIdentity(saved) != null
+          ? 'Your report has been added to your account'
+          : "Couldn't find that report to save. Please take the assessment "
+                'again.';
     }
 
     if (_router.routerDelegate.currentConfiguration.uri.path !=
@@ -193,6 +219,69 @@ class _MyPetFitAppState extends State<_RoutedApp> {
         SnackBar(content: Text(note), behavior: SnackBarBehavior.floating),
       );
     }
+
+    // Share MyPetFit, asked for as a guest: the sheet opens once the
+    // destination has landed. [AppSharer] refuses a second sheet while one
+    // is open, and [_handled] keeps this from running twice per sign-in.
+    if (action.shareApp) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        try {
+          await AppSharer.share(origin: _screenOrigin());
+        } catch (error, stack) {
+          CrashReporter.report(error, stack);
+        }
+      });
+    }
+
+    // The PDF a guest asked for, opened once the destination has landed.
+    // The guest's report was cleared at sign-in (only Save report keeps
+    // it); the action carries its own copy, used here and nowhere else.
+    if (action.reportExport != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        try {
+          await completePendingExport(action, _openExport);
+        } catch (error, stack) {
+          CrashReporter.report(error, stack);
+          _messenger.currentState?.showSnackBar(
+            const SnackBar(
+              content: Text("Couldn't prepare the report. Please try again."),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+      });
+    }
+  }
+
+  Future<void> _openExport(PendingReportExport export) async {
+    switch (export.kind) {
+      case ReportExportKind.share:
+        await ReportPdf.share(
+          result: export.result,
+          pet: export.pet,
+          owner: export.owner,
+          origin: _screenOrigin(),
+        );
+      case ReportExportKind.print:
+        await ReportPdf.printDocument(
+          result: export.result,
+          pet: export.pet,
+          owner: export.owner,
+        );
+    }
+  }
+
+  /// Where an iPad share sheet anchors when no button opened it: the middle
+  /// of the screen. Phones ignore it.
+  Rect? _screenOrigin() {
+    final box = _router.routerDelegate.navigatorKey.currentContext
+        ?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return null;
+    return Rect.fromCenter(
+      center: box.size.center(Offset.zero),
+      width: 1,
+      height: 1,
+    );
   }
 
   @override

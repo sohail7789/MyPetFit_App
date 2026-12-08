@@ -1,6 +1,7 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data' show Uint8List;
-import 'dart:ui' show Rect;
+import 'dart:ui' show Color, Rect;
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart' show rootBundle;
@@ -20,33 +21,60 @@ import '../models/score_result.dart';
 /// share sheet or print dialog.
 ///
 /// This is the artefact the owner takes to the vet, so it is laid out as a
-/// document rather than a screenshot of the app: the score and band up top,
-/// the full category breakdown in the order the app shows it, and the pet
-/// and owner details needed to file it against a patient record.
+/// one-page document rather than a screenshot of the app: brand and dates
+/// across the top, the overall score beside the pet's details, every
+/// category in a two-column grid, then what to do next and the disclaimer.
 ///
 /// [build] is the single source of the document. Sharing and printing both
 /// go through it, so a mailed copy and a printed one can never differ.
+///
+/// The page is still a [pw.MultiPage]. Every realistic report fits on one A4
+/// sheet (the tests pin that down for long names, nine categories and full
+/// owner details); if something ever did not, the overflow would continue on
+/// a second page rather than being clipped off the first. Losing a line of a
+/// health record silently is worse than a second sheet.
 class ReportPdf {
   ReportPdf._();
 
-  /// Cached across calls — parsing the two faces costs ~30ms each time.
+  /// Cached across calls: parsing the two faces costs ~30ms each time.
   static pw.Font? _regular;
   static pw.Font? _bold;
+  static pw.MemoryImage? _mark;
 
   static const _ink = PdfColor.fromInt(0xFF2A2C5A);
+  static const _bodyStrong = PdfColor.fromInt(0xFF4A4A72);
   static const _body = PdfColor.fromInt(0xFF6B6D8F);
   static const _muted = PdfColor.fromInt(0xFF8A8AA6);
   static const _action = PdfColor.fromInt(0xFF46437F);
+  static const _start = PdfColor.fromInt(0xFF8E4F7C);
   static const _rule = PdfColor.fromInt(0xFFE6E4EF);
   static const _track = PdfColor.fromInt(0xFFEFECF5);
+  static const _panel = PdfColor.fromInt(0xFFF8F7FB);
 
-  static Future<void> _loadFonts() async {
-    if (_regular != null && _bold != null) return;
-    _regular = pw.Font.ttf(
+  /// The paw-and-heart mark, cut from the approved logo (assets/v3/logo.png)
+  /// without the wordmark: at header size the logo's own tagline would print
+  /// too small to read, so the name and tagline are set as text beside it.
+  static const markAsset = 'assets/pdf/logo-mark.png';
+
+  static const _tagline = 'Intelligent Care for Lifelong Pet Health';
+
+  /// The disclaimer printed on every report. Wording unchanged from the
+  /// previous layout.
+  @visibleForTesting
+  static const disclaimer =
+      'This report is generated from an owner-completed questionnaire. '
+      'It is a screening aid, not a veterinary diagnosis, and does not '
+      'replace clinical examination or testing.';
+
+  static Future<void> _loadAssets() async {
+    _regular ??= pw.Font.ttf(
       await rootBundle.load('assets/pdf/Manrope-Regular.ttf'),
     );
-    _bold = pw.Font.ttf(
+    _bold ??= pw.Font.ttf(
       await rootBundle.load('assets/pdf/Manrope-ExtraBold.ttf'),
+    );
+    _mark ??= pw.MemoryImage(
+      (await rootBundle.load(markAsset)).buffer.asUint8List(),
     );
   }
 
@@ -59,7 +87,25 @@ class ReportPdf {
     OwnerInfo? owner,
     DateTime? generatedAt,
   }) async {
-    await _loadFonts();
+    final doc = await compose(
+      result: result,
+      pet: pet,
+      owner: owner,
+      generatedAt: generatedAt,
+    );
+    return doc.save();
+  }
+
+  /// The document before it is serialised, so a test can count its pages
+  /// and read their format after `save()`.
+  @visibleForTesting
+  static Future<pw.Document> compose({
+    required ScoreResult result,
+    PetInfo? pet,
+    OwnerInfo? owner,
+    DateTime? generatedAt,
+  }) async {
+    await _loadAssets();
     final stampedAt = generatedAt ?? DateTime.now();
 
     final doc = pw.Document(
@@ -67,65 +113,32 @@ class ReportPdf {
       author: 'MyPetFit',
     );
 
-    final categories = categoriesForReport(result);
-
     doc.addPage(
       pw.MultiPage(
         pageFormat: PdfPageFormat.a4,
-        margin: const pw.EdgeInsets.fromLTRB(38, 34, 38, 32),
+        margin: const pw.EdgeInsets.fromLTRB(34, 26, 34, 20),
         theme: pw.ThemeData.withFont(base: _regular!, bold: _bold!),
-        footer: (context) => pw.Container(
-          margin: const pw.EdgeInsets.only(top: 12),
-          child: pw.Row(
-            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-            children: [
-              // When the document was produced, which is not when the
-              // assessment was taken — a vet handed a printout needs to know
-              // both, and only the assessment date appears in the header.
-              pw.Text(
-                'MyPetFit · generated ${generationStamp(stampedAt)}',
-                style: pw.TextStyle(fontSize: 8.5, color: _muted),
-              ),
-              pw.Text(
-                'Page ${context.pageNumber} of ${context.pagesCount}',
-                style: pw.TextStyle(fontSize: 8.5, color: _muted),
-              ),
-            ],
-          ),
-        ),
+        footer: (context) => _footer(context, stampedAt),
         build: (context) => [
           _header(result),
-          pw.SizedBox(height: 14),
-          _scoreBand(result),
-          pw.SizedBox(height: 14),
-          if (pet != null || owner != null) ...[
-            _details(pet, owner),
-            pw.SizedBox(height: 12),
-          ],
-          _sectionTitle('Category breakdown'),
-          pw.SizedBox(height: 3),
-          pw.Text(
-            'Every scored area from this assessment, in the order the app '
-            'shows them.',
-            style: pw.TextStyle(fontSize: 10, color: _muted),
-          ),
-          pw.SizedBox(height: 8),
-          for (final entry in categories)
-            _categoryCard(entry.key, entry.value),
-          pw.SizedBox(height: 10),
-          _advice(result),
+          pw.SizedBox(height: 12),
+          _hero(result, pet, owner),
+          pw.SizedBox(height: 12),
+          _categories(result),
+          pw.SizedBox(height: 6),
+          _nextSteps(result),
         ],
       ),
     );
 
-    return doc.save();
+    return doc;
   }
 
   /// Builds the PDF and hands it to the platform print dialog.
   ///
   /// Separate from [share] rather than folded into it: the share sheet is
   /// how a report reaches a vet over WhatsApp or mail, and printing is how
-  /// it reaches a clinic file. Nothing about the document differs — the same
+  /// it reaches a clinic file. Nothing about the document differs: the same
   /// [build] produces both, so a printed copy and a shared one can never
   /// disagree.
   ///
@@ -197,45 +210,81 @@ class ReportPdf {
 
   // -- Sections ---------------------------------------------------------
 
+  /// Mark, name and tagline on the left; document title and the assessment
+  /// time on the right; a two-tone brand rule underneath.
   static pw.Widget _header(ScoreResult result) {
-    return pw.Row(
-      crossAxisAlignment: pw.CrossAxisAlignment.start,
-      mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+    return pw.Column(
       children: [
-        pw.Column(
-          crossAxisAlignment: pw.CrossAxisAlignment.start,
+        pw.Row(
+          crossAxisAlignment: pw.CrossAxisAlignment.center,
           children: [
-            pw.Text(
-              'MyPetFit',
-              style: pw.TextStyle(
-                fontSize: 20,
-                fontWeight: pw.FontWeight.bold,
-                color: _action,
+            pw.Image(_mark!, width: 40, height: 42),
+            pw.SizedBox(width: 10),
+            pw.Expanded(
+              child: pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.RichText(
+                    text: pw.TextSpan(
+                      style: pw.TextStyle(
+                        fontSize: 20,
+                        fontWeight: pw.FontWeight.bold,
+                      ),
+                      children: [
+                        pw.TextSpan(
+                          text: 'My',
+                          style: const pw.TextStyle(color: _start),
+                        ),
+                        pw.TextSpan(
+                          text: 'Pet',
+                          style: const pw.TextStyle(color: _ink),
+                        ),
+                        pw.TextSpan(
+                          text: 'Fit',
+                          style: const pw.TextStyle(color: _start),
+                        ),
+                      ],
+                    ),
+                  ),
+                  pw.SizedBox(height: 1),
+                  pw.Text(
+                    _tagline,
+                    style: const pw.TextStyle(fontSize: 8.5, color: _muted),
+                  ),
+                ],
               ),
             ),
-            pw.SizedBox(height: 2),
-            pw.Text(
-              'Intelligent Care for Lifelong Pet Health',
-              style: pw.TextStyle(fontSize: 9, color: _muted),
+            pw.SizedBox(width: 12),
+            pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.end,
+              children: [
+                pw.Text(
+                  'Fitness Report Card',
+                  style: pw.TextStyle(
+                    fontSize: 15,
+                    fontWeight: pw.FontWeight.bold,
+                    color: _ink,
+                  ),
+                ),
+                pw.SizedBox(height: 3),
+                pw.Text(
+                  'Assessed ${assessedStamp(result.completedAt)}',
+                  style: const pw.TextStyle(fontSize: 9, color: _body),
+                ),
+              ],
             ),
           ],
         ),
-        pw.Column(
-          crossAxisAlignment: pw.CrossAxisAlignment.end,
+        pw.SizedBox(height: 12),
+        pw.Row(
           children: [
-            pw.Text(
-              'FITNESS REPORT CARD',
-              style: pw.TextStyle(
-                fontSize: 10,
-                fontWeight: pw.FontWeight.bold,
-                color: _muted,
-                letterSpacing: 1,
-              ),
+            pw.Expanded(
+              flex: 3,
+              child: pw.Container(height: 2.5, color: _action),
             ),
-            pw.SizedBox(height: 3),
-            pw.Text(
-              assessedStamp(result.completedAt),
-              style: pw.TextStyle(fontSize: 10, color: _body),
+            pw.Expanded(
+              flex: 2,
+              child: pw.Container(height: 2.5, color: _start),
             ),
           ],
         ),
@@ -243,159 +292,374 @@ class ReportPdf {
     );
   }
 
-  static pw.Widget _scoreBand(ScoreResult result) {
-    final band = result.category;
-    final accent = PdfColor.fromInt(band.bandColor(AppColors.light).toARGB32());
+  /// The overall score beside the pet's details, with owner and vet in a
+  /// slim strip underneath when they are on file.
+  static pw.Widget _hero(ScoreResult result, PetInfo? pet, OwnerInfo? owner) {
+    final score = _scoreCard(result);
+    final petCard = _petCard(pet);
+    final ownerStrip = _ownerStrip(owner);
 
-    return pw.Container(
-      padding: const pw.EdgeInsets.all(13),
-      decoration: pw.BoxDecoration(
-        color: PdfColor.fromInt(band.bandTint(AppColors.light).toARGB32()),
-        border: pw.Border.all(color: PdfColor.fromInt(band.bandLine(AppColors.light).toARGB32())),
-        borderRadius: pw.BorderRadius.circular(12),
-      ),
-      child: pw.Row(
-        crossAxisAlignment: pw.CrossAxisAlignment.start,
-        children: [
-          pw.Column(
+    return pw.Column(
+      children: [
+        if (petCard == null)
+          score
+        else
+          pw.Row(
             crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
-              pw.Text(
-                '${result.percentageScore}%',
-                style: pw.TextStyle(
-                  fontSize: 30,
-                  fontWeight: pw.FontWeight.bold,
-                  color: _ink,
-                ),
-              ),
-              pw.SizedBox(height: 2),
-              pw.Text(
-                band.label.toUpperCase(),
-                style: pw.TextStyle(
-                  fontSize: 11,
-                  fontWeight: pw.FontWeight.bold,
-                  color: accent,
-                  letterSpacing: 0.8,
+              pw.Expanded(flex: 11, child: score),
+              pw.SizedBox(width: 12),
+              pw.Expanded(flex: 10, child: petCard),
+            ],
+          ),
+        if (ownerStrip != null) ...[pw.SizedBox(height: 10), ownerStrip],
+      ],
+    );
+  }
+
+  static pw.Widget _scoreCard(ScoreResult result) {
+    final band = result.category;
+    final accent = _pdf(band.bandColor(AppColors.light));
+
+    return pw.Container(
+      padding: const pw.EdgeInsets.fromLTRB(14, 14, 14, 14),
+      decoration: pw.BoxDecoration(
+        color: _pdf(band.bandTint(AppColors.light)),
+        border: pw.Border.all(color: _pdf(band.bandLine(AppColors.light))),
+        borderRadius: pw.BorderRadius.circular(14),
+      ),
+      child: pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          _eyebrow('Overall assessment'),
+          pw.SizedBox(height: 10),
+          pw.Row(
+            crossAxisAlignment: pw.CrossAxisAlignment.center,
+            children: [
+              _ring(result.percentageScore.toDouble(), accent),
+              pw.SizedBox(width: 14),
+              pw.Expanded(
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    _pill(band.label, accent, PdfColors.white, size: 9.5),
+                    pw.SizedBox(height: 7),
+                    pw.Text(
+                      band.bandCopy,
+                      style: const pw.TextStyle(
+                        fontSize: 9.5,
+                        color: _bodyStrong,
+                        lineSpacing: 2.2,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
           ),
-          pw.SizedBox(width: 20),
-          pw.Expanded(
-            child: pw.Text(
-              band.bandCopy,
-              style: pw.TextStyle(fontSize: 11, color: _body, lineSpacing: 3),
-            ),
+        ],
+      ),
+    );
+  }
+
+  /// The overall score as a ring, filled clockwise from the top.
+  static pw.Widget _ring(double percent, PdfColor accent) {
+    const size = 80.0;
+    const stroke = 8.0;
+    final p = percent.clamp(0, 100) / 100;
+
+    return pw.SizedBox(
+      width: size,
+      height: size,
+      child: pw.Stack(
+        alignment: pw.Alignment.center,
+        children: [
+          pw.CustomPaint(
+            size: const PdfPoint(size, size),
+            painter: (canvas, box) {
+              final cx = box.x / 2;
+              final cy = box.y / 2;
+              final r = (math.min(box.x, box.y) - stroke) / 2;
+
+              canvas
+                ..setLineWidth(stroke)
+                ..setStrokeColor(PdfColors.white)
+                ..drawEllipse(cx, cy, r, r)
+                ..strokePath();
+
+              if (p <= 0) return;
+              canvas
+                ..setStrokeColor(accent)
+                ..setLineCap(PdfLineCap.round);
+              if (p >= 0.999) {
+                canvas
+                  ..drawEllipse(cx, cy, r, r)
+                  ..strokePath();
+                return;
+              }
+              // PDF space is y-up: the top of the ring is (cx, cy + r), and
+              // clockwise means x grows with sin and y shrinks with cos.
+              final angle = 2 * math.pi * p;
+              canvas
+                ..moveTo(cx, cy + r)
+                ..bezierArc(
+                  cx,
+                  cy + r,
+                  r,
+                  r,
+                  cx + r * math.sin(angle),
+                  cy + r * math.cos(angle),
+                  large: p > 0.5,
+                  sweep: false,
+                )
+                ..strokePath();
+            },
+          ),
+          pw.Column(
+            mainAxisSize: pw.MainAxisSize.min,
+            children: [
+              pw.Text(
+                '${percent.round()}%',
+                style: pw.TextStyle(
+                  fontSize: 22,
+                  fontWeight: pw.FontWeight.bold,
+                  color: _ink,
+                ),
+              ),
+              pw.Text(
+                'SCORE',
+                style: pw.TextStyle(
+                  fontSize: 6.5,
+                  fontWeight: pw.FontWeight.bold,
+                  color: _muted,
+                  letterSpacing: 1.2,
+                ),
+              ),
+            ],
           ),
         ],
       ),
     );
   }
 
-  /// Pet on the left, owner and vet on the right. Two columns rather than one
-  /// long list, so the whole report card lands on a single page a vet can
-  /// print or glance at without scrolling.
-  static pw.Widget _details(PetInfo? pet, OwnerInfo? owner) {
-    final petRows = <List<String>>[
-      if (pet != null) ...[
-        ['Name', _orDash(pet.name)],
-        ['Species / breed', '${pet.species.label} · ${_orDash(pet.breed)}'],
-        ['Age', pet.ageDisplay],
-        ['Sex', pet.gender == PetGender.male ? 'Male' : 'Female'],
-        if (pet.weightKg > 0)
-          ['Weight', '${pet.weightKg.toStringAsFixed(1)} kg'],
-        if (pet.heightCm > 0)
-          ['Height', '${pet.heightCm.toStringAsFixed(0)} cm'],
-        if (pet.microchipNumber?.trim().isNotEmpty ?? false)
-          ['Microchip', pet.microchipNumber!.trim()],
-      ],
+  /// The pet's details. Name and breed take the full width, since they are
+  /// the two values long enough to wrap; the short ones pair up. Null when
+  /// no pet is attached to the report.
+  static pw.Widget? _petCard(PetInfo? pet) {
+    if (pet == null) return null;
+
+    final pairs = <List<String>>[
+      ['Species', pet.species.label],
+      ['Age', pet.ageDisplay],
+      ['Sex', pet.gender == PetGender.male ? 'Male' : 'Female'],
+      if (pet.weightKg > 0) ['Weight', '${pet.weightKg.toStringAsFixed(1)} kg'],
+      if (pet.heightCm > 0) ['Height', '${pet.heightCm.toStringAsFixed(0)} cm'],
+      if (pet.microchipNumber?.trim().isNotEmpty ?? false)
+        ['Microchip', _clip(pet.microchipNumber!.trim(), maxShortChars)],
     ];
 
-    final ownerRows = <List<String>>[
-      if (owner != null) ...[
-        ['Name', _orDash(owner.name)],
-        ['Contact', _orDash(owner.contactNumber)],
-        ['Email', _orDash(owner.email)],
-      ],
-      if (owner?.vetName?.trim().isNotEmpty ?? false)
-        [
-          'Veterinarian',
-          [owner!.vetName!.trim(), owner.vetContact?.trim()]
-              .where((v) => v != null && v.isNotEmpty)
-              .join(' · '),
-        ],
-    ];
-
-    return pw.Row(
-      crossAxisAlignment: pw.CrossAxisAlignment.start,
+    return _card(
+      title: 'Pet details',
       children: [
-        pw.Expanded(child: _detailColumn('Pet', petRows)),
-        pw.SizedBox(width: 24),
-        pw.Expanded(child: _detailColumn('Owner', ownerRows)),
+        _field(['Name', _clip(_orNotRecorded(pet.name), maxNameChars)]),
+        pw.SizedBox(height: 7),
+        _field(['Breed', _clip(_orNotRecorded(pet.breed), maxBreedChars)]),
+        for (var i = 0; i < pairs.length; i += 2)
+          pw.Padding(
+            padding: const pw.EdgeInsets.only(top: 7),
+            child: pw.Row(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                pw.Expanded(child: _field(pairs[i])),
+                pw.SizedBox(width: 10),
+                pw.Expanded(
+                  child: i + 1 < pairs.length
+                      ? _field(pairs[i + 1])
+                      : pw.SizedBox(),
+                ),
+              ],
+            ),
+          ),
       ],
     );
   }
 
-  static pw.Widget _detailColumn(String title, List<List<String>> rows) {
-    if (rows.isEmpty) return pw.SizedBox();
+  /// Owner contact and the vet on one wrapping line. Null when none of it
+  /// is on file.
+  static pw.Widget? _ownerStrip(OwnerInfo? owner) {
+    if (owner == null) return null;
 
-    return pw.Column(
-      crossAxisAlignment: pw.CrossAxisAlignment.start,
-      children: [
-        _sectionTitle(title),
-        pw.SizedBox(height: 8),
-        pw.Table(
-          columnWidths: const {
-            0: pw.FlexColumnWidth(1),
-            1: pw.FlexColumnWidth(1.4),
-          },
-          children: [
-            for (final row in rows)
-              pw.TableRow(
+    final items = <List<String>>[
+      if (owner.name.trim().isNotEmpty)
+        ['Owner', _clip(owner.name.trim(), maxNameChars)],
+      if (owner.contactNumber.trim().isNotEmpty)
+        ['Phone', _clip(owner.contactNumber.trim(), maxShortChars)],
+      if (owner.email.trim().isNotEmpty)
+        ['Email', _clip(owner.email.trim(), maxEmailChars)],
+      if (owner.vetName?.trim().isNotEmpty ?? false)
+        ['Vet', _clip(_join([owner.vetName, owner.vetContact]), maxVetChars)],
+    ];
+    if (items.isEmpty) return null;
+
+    return pw.Container(
+      width: double.infinity,
+      padding: const pw.EdgeInsets.fromLTRB(14, 8, 14, 8),
+      decoration: pw.BoxDecoration(
+        color: _panel,
+        border: pw.Border.all(color: _rule),
+        borderRadius: pw.BorderRadius.circular(10),
+      ),
+      child: pw.Wrap(
+        spacing: 16,
+        runSpacing: 4,
+        crossAxisAlignment: pw.WrapCrossAlignment.center,
+        children: [
+          _eyebrow('Owner & vet'),
+          for (final item in items)
+            pw.RichText(
+              text: pw.TextSpan(
+                style: const pw.TextStyle(fontSize: 8.5, color: _muted),
                 children: [
-                  pw.Padding(
-                    padding: const pw.EdgeInsets.symmetric(vertical: 2),
-                    child: pw.Text(
-                      row[0],
-                      style: pw.TextStyle(fontSize: 9.5, color: _muted),
-                    ),
-                  ),
-                  pw.Padding(
-                    padding: const pw.EdgeInsets.symmetric(vertical: 2),
-                    child: pw.Text(
-                      row[1],
-                      style: pw.TextStyle(
-                        fontSize: 9.5,
-                        fontWeight: pw.FontWeight.bold,
-                        color: _ink,
-                      ),
+                  pw.TextSpan(text: '${item[0]}  '),
+                  pw.TextSpan(
+                    text: item[1],
+                    style: pw.TextStyle(
+                      fontWeight: pw.FontWeight.bold,
+                      color: _bodyStrong,
                     ),
                   ),
                 ],
               ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  static pw.Widget _card({
+    required String title,
+    required List<pw.Widget> children,
+  }) =>
+      pw.Container(
+        width: double.infinity,
+        padding: const pw.EdgeInsets.fromLTRB(14, 12, 14, 12),
+        decoration: pw.BoxDecoration(
+          color: _panel,
+          border: pw.Border.all(color: _rule),
+          borderRadius: pw.BorderRadius.circular(14),
+        ),
+        child: pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [_eyebrow(title), pw.SizedBox(height: 8), ...children],
+        ),
+      );
+
+  static pw.Widget _field(List<String> field) => pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          pw.Text(
+            field[0].toUpperCase(),
+            style: pw.TextStyle(
+              fontSize: 6.5,
+              fontWeight: pw.FontWeight.bold,
+              color: _muted,
+              letterSpacing: 0.8,
+            ),
+          ),
+          pw.SizedBox(height: 1.5),
+          pw.Text(
+            field[1],
+            style: pw.TextStyle(
+              fontSize: 10,
+              fontWeight: pw.FontWeight.bold,
+              color: _ink,
+            ),
+          ),
+        ],
+      );
+
+  /// Every category in questionnaire order, two to a row.
+  static pw.Widget _categories(ScoreResult result) {
+    final categories = categoriesForReport(result);
+
+    final rows = <pw.Widget>[];
+    for (var i = 0; i < categories.length; i += 2) {
+      rows.add(
+        pw.Padding(
+          padding: const pw.EdgeInsets.only(bottom: 5),
+          child: pw.Row(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              pw.Expanded(
+                child: _categoryCard(
+                  categories[i].key,
+                  categories[i].value,
+                ),
+              ),
+              pw.SizedBox(width: 8),
+              pw.Expanded(
+                child: i + 1 < categories.length
+                    ? _categoryCard(
+                        categories[i + 1].key,
+                        categories[i + 1].value,
+                      )
+                    : pw.SizedBox(),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.start,
+      children: [
+        pw.Row(
+          crossAxisAlignment: pw.CrossAxisAlignment.end,
+          children: [
+            pw.Text(
+              'Category breakdown',
+              style: pw.TextStyle(
+                fontSize: 13,
+                fontWeight: pw.FontWeight.bold,
+                color: _ink,
+              ),
+            ),
+            pw.SizedBox(width: 8),
+            pw.Expanded(
+              child: pw.Text(
+                'Every scored area, in the order the app shows them',
+                style: const pw.TextStyle(fontSize: 8.5, color: _muted),
+              ),
+            ),
           ],
         ),
+        pw.SizedBox(height: 7),
+        if (categories.isEmpty)
+          pw.Text(
+            'This report was saved before category scores were recorded.',
+            style: const pw.TextStyle(fontSize: 9.5, color: _body),
+          )
+        else
+          ...rows,
       ],
     );
   }
 
-  /// One category as a bordered card: name, percentage, band and bar.
-  ///
-  /// Mirrors the on-screen card so the printout and the app agree — a vet
-  /// reading the PDF and an owner reading the phone should be looking at the
-  /// same document.
+  /// One category: name and percentage, then the bar with its band beside
+  /// it. The band and bar colour come from the same helpers the report
+  /// screen uses, so the paper and the phone agree.
   static pw.Widget _categoryCard(String name, double percent) {
     final clamped = percent.clamp(0, 100).toDouble();
-    final accent =
-        PdfColor.fromInt(categoryBarColor(AppColors.light, clamped).toARGB32());
+    final accent = _pdf(categoryBarColor(AppColors.light, clamped));
     final band = bandForPercent(clamped);
 
     return pw.Container(
-      margin: const pw.EdgeInsets.only(bottom: 7),
-      padding: const pw.EdgeInsets.fromLTRB(11, 9, 11, 10),
+      padding: const pw.EdgeInsets.fromLTRB(11, 6, 11, 6),
       decoration: pw.BoxDecoration(
+        color: PdfColors.white,
         border: pw.Border.all(color: _rule),
-        borderRadius: pw.BorderRadius.circular(8),
+        borderRadius: pw.BorderRadius.circular(10),
       ),
       child: pw.Column(
         crossAxisAlignment: pw.CrossAxisAlignment.start,
@@ -407,60 +671,50 @@ class ReportPdf {
                 child: pw.Text(
                   name,
                   style: pw.TextStyle(
-                    fontSize: 11,
+                    fontSize: 9.5,
                     fontWeight: pw.FontWeight.bold,
                     color: _ink,
                   ),
                 ),
               ),
-              pw.SizedBox(width: 10),
-              // The band beside the figure, so a scanned column of cards
-              // reads as words rather than as numbers needing a key.
-              pw.Container(
-                padding:
-                    const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: pw.BoxDecoration(
-                  color: PdfColor.fromInt(
-                    band.bandTint(AppColors.light).toARGB32(),
-                  ),
-                  borderRadius: pw.BorderRadius.circular(8),
-                ),
-                child: pw.Text(
-                  band.label,
-                  style: pw.TextStyle(
-                    fontSize: 8,
-                    fontWeight: pw.FontWeight.bold,
-                    color: PdfColor.fromInt(
-                      band.bandColor(AppColors.light).toARGB32(),
-                    ),
-                  ),
-                ),
-              ),
-              pw.SizedBox(width: 8),
+              pw.SizedBox(width: 6),
               pw.Text(
                 '${clamped.round()}%',
                 style: pw.TextStyle(
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: pw.FontWeight.bold,
                   color: accent,
                 ),
               ),
             ],
           ),
-          pw.SizedBox(height: 6),
-          // Track with a flex-proportioned fill on top, mirroring the app's
-          // breakdown bars. Expressed as flex weights out of 1000 because
-          // the pdf widget set has no fractional sizing.
-          _bar(clamped, accent),
+          pw.SizedBox(height: 5),
+          pw.Row(
+            crossAxisAlignment: pw.CrossAxisAlignment.center,
+            children: [
+              pw.Expanded(child: _bar(clamped, accent)),
+              pw.SizedBox(width: 8),
+              // The band beside the bar, so a scanned column of cards reads
+              // as words rather than as numbers needing a key.
+              _pill(
+                band.label,
+                _pdf(band.bandTint(AppColors.light)),
+                _pdf(band.bandColor(AppColors.light)),
+                size: 7.5,
+              ),
+            ],
+          ),
         ],
       ),
     );
   }
 
   static pw.Widget _bar(double percent, PdfColor accent) {
-    const height = 7.0;
-    final radius = pw.BorderRadius.circular(4);
+    const height = 6.0;
+    final radius = pw.BorderRadius.circular(3);
     // A visible sliver at 0% so an empty category still reads as a bar.
+    // Flex weights out of 1000 because the pdf widget set has no fractional
+    // sizing.
     final filled = (percent * 10).round().clamp(6, 1000);
     final rest = 1000 - filled;
 
@@ -489,62 +743,184 @@ class ReportPdf {
     );
   }
 
-  static pw.Widget _advice(ScoreResult result) {
+  static pw.Widget _nextSteps(ScoreResult result) {
     return pw.Container(
       width: double.infinity,
-      padding: const pw.EdgeInsets.all(14),
       decoration: pw.BoxDecoration(
-        color: const PdfColor.fromInt(0xFFFCFBFD),
+        color: _panel,
         border: pw.Border.all(color: _rule),
-        borderRadius: pw.BorderRadius.circular(10),
+        borderRadius: pw.BorderRadius.circular(12),
       ),
-      child: pw.Column(
+      child: pw.Row(
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
-          pw.Text(
-            'What to do next',
-            style: pw.TextStyle(
-              fontSize: 12,
-              fontWeight: pw.FontWeight.bold,
-              color: _ink,
+          // Brand accent down the leading edge.
+          pw.Container(
+            width: 4,
+            height: 40,
+            margin: const pw.EdgeInsets.fromLTRB(12, 12, 0, 0),
+            decoration: pw.BoxDecoration(
+              color: _start,
+              borderRadius: pw.BorderRadius.circular(2),
             ),
           ),
-          pw.SizedBox(height: 6),
-          pw.Text(
-            result.category.bandAdvice,
-            style: pw.TextStyle(fontSize: 10.5, color: _body, lineSpacing: 3),
-          ),
-          pw.SizedBox(height: 10),
-          pw.Divider(color: _rule, height: 1),
-          pw.SizedBox(height: 8),
-          // Kept inside the card rather than as a trailing block: as its own
-          // element it was the one thing pushing the report onto a second
-          // page, and a disclaimer stranded on an otherwise blank page is
-          // easy to miss.
-          pw.Text(
-            'This report is generated from an owner-completed questionnaire. '
-            'It is a screening aid, not a veterinary diagnosis, and does not '
-            'replace clinical examination or testing.',
-            style: pw.TextStyle(fontSize: 8.5, color: _muted, lineSpacing: 2),
+          pw.Expanded(
+            child: pw.Padding(
+              padding: const pw.EdgeInsets.fromLTRB(12, 10, 16, 10),
+              child: pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Text(
+                    'What to do next',
+                    style: pw.TextStyle(
+                      fontSize: 12,
+                      fontWeight: pw.FontWeight.bold,
+                      color: _ink,
+                    ),
+                  ),
+                  pw.SizedBox(height: 5),
+                  pw.Text(
+                    result.category.bandAdvice,
+                    style: const pw.TextStyle(
+                      fontSize: 10,
+                      color: _bodyStrong,
+                      lineSpacing: 2.5,
+                    ),
+                  ),
+                  pw.SizedBox(height: 7),
+                  pw.Container(height: 0.8, color: _rule),
+                  pw.SizedBox(height: 6),
+                  // In the same card as the advice it qualifies, so it can
+                  // never be stranded apart from it.
+                  pw.RichText(
+                    text: pw.TextSpan(
+                      style: const pw.TextStyle(
+                        fontSize: 8,
+                        color: _body,
+                        lineSpacing: 1.8,
+                      ),
+                      children: [
+                        pw.TextSpan(
+                          text: 'Medical disclaimer  ',
+                          style: pw.TextStyle(
+                            fontWeight: pw.FontWeight.bold,
+                            color: _bodyStrong,
+                          ),
+                        ),
+                        const pw.TextSpan(text: disclaimer),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ],
       ),
     );
   }
 
-  static pw.Widget _sectionTitle(String text) => pw.Text(
-        text,
+  static pw.Widget _footer(pw.Context context, DateTime stampedAt) {
+    const style = pw.TextStyle(fontSize: 8, color: _muted);
+    return pw.Container(
+      margin: const pw.EdgeInsets.only(top: 8),
+      padding: const pw.EdgeInsets.only(top: 6),
+      decoration: const pw.BoxDecoration(
+        border: pw.Border(top: pw.BorderSide(color: _rule, width: 0.8)),
+      ),
+      child: pw.Row(
+        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+        children: [
+          pw.Text('MyPetFit · $_tagline', style: style),
+          // When the document was produced, which is not when the
+          // assessment was taken: a vet handed a printout needs both, and
+          // only the assessment time appears in the header. The page number
+          // shows only if a report ever runs past one sheet.
+          pw.Text(
+            [
+              'Generated ${generationStamp(stampedAt)}',
+              if (context.pagesCount > 1)
+                'Page ${context.pageNumber} of ${context.pagesCount}',
+            ].join('  ·  '),
+            style: style,
+          ),
+        ],
+      ),
+    );
+  }
+
+  static pw.Widget _eyebrow(String text) => pw.Text(
+        text.toUpperCase(),
         style: pw.TextStyle(
-          fontSize: 13,
+          fontSize: 7.5,
           fontWeight: pw.FontWeight.bold,
-          color: _ink,
+          color: _muted,
+          letterSpacing: 1.1,
         ),
       );
 
+  static pw.Widget _pill(
+    String text,
+    PdfColor fill,
+    PdfColor ink, {
+    required double size,
+  }) =>
+      pw.Container(
+        padding: pw.EdgeInsets.symmetric(
+          horizontal: size * 0.8,
+          vertical: size * 0.28,
+        ),
+        decoration: pw.BoxDecoration(
+          color: fill,
+          borderRadius: pw.BorderRadius.circular(size * 1.2),
+        ),
+        child: pw.Text(
+          text,
+          style: pw.TextStyle(
+            fontSize: size,
+            fontWeight: pw.FontWeight.bold,
+            color: ink,
+          ),
+        ),
+      );
+
+  static PdfColor _pdf(Color color) => PdfColor.fromInt(color.toARGB32());
+
   // -- Formatting -------------------------------------------------------
 
-  static String _orDash(String? value) =>
-      (value == null || value.trim().isEmpty) ? '—' : value.trim();
+  /// Longest free-text values the sheet prints in full. The forms that
+  /// collect them set no limit, and an unbounded value is the one way the
+  /// report could outgrow its single A4 page; anything longer is shortened
+  /// with an ellipsis rather than pushing the disclaimer onto a second sheet.
+  /// Far above any real name, breed, email or clinic name.
+  @visibleForTesting
+  static const maxNameChars = 60;
+  @visibleForTesting
+  static const maxBreedChars = 60;
+  @visibleForTesting
+  static const maxShortChars = 18;
+  @visibleForTesting
+  static const maxEmailChars = 48;
+  @visibleForTesting
+  static const maxVetChars = 72;
+
+  /// [value] cut to [max] characters, ending in "..." when it was cut.
+  @visibleForTesting
+  static String clip(String value, int max) => _clip(value, max);
+
+  static String _clip(String value, int max) {
+    final runes = value.runes.toList();
+    if (runes.length <= max) return value;
+    return '${String.fromCharCodes(runes.take(max - 3)).trimRight()}...';
+  }
+
+  static String _orNotRecorded(String? value) =>
+      (value == null || value.trim().isEmpty) ? 'Not recorded' : value.trim();
+
+  static String _join(List<String?> values) => values
+      .map((v) => v?.trim() ?? '')
+      .where((v) => v.isNotEmpty)
+      .join(' · ');
 
   static const _months = [
     'January', 'February', 'March', 'April', 'May', 'June',

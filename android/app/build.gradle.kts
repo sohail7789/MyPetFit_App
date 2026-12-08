@@ -22,6 +22,14 @@ val keystoreProperties = Properties().apply {
 val hasReleaseKeystore: Boolean = keystorePropertiesFile.exists() &&
     (keystoreProperties["storeFile"] as String?)?.isNotBlank() == true
 
+// A release build without the upload keystore used to fall back to the debug
+// key silently, producing an artefact Play rejects and nobody notices until
+// upload. It now stops instead, unless debug signing is asked for explicitly
+// for a local test: `-PallowDebugSignedRelease=true` on the Gradle command, or
+// in ~/.gradle/gradle.properties. Debug builds are unaffected.
+val allowDebugSignedRelease: Boolean =
+    (findProperty("allowDebugSignedRelease") as String?)?.toBoolean() == true
+
 android {
     namespace = "com.mypetfit"
     compileSdk = flutter.compileSdkVersion
@@ -58,6 +66,25 @@ android {
                 signingConfigs.getByName("release")
             } else {
                 signingConfigs.getByName("debug")
+            }
+        }
+    }
+}
+
+// Checked when a release artefact is actually packaged, not at configuration
+// time, so `flutter build apk --debug` and `flutter run` never trip it.
+val releaseSigningMissing = !hasReleaseKeystore && !allowDebugSignedRelease
+tasks.configureEach {
+    if (name == "packageRelease" || name == "signReleaseBundle") {
+        doFirst {
+            if (releaseSigningMissing) {
+                throw GradleException(
+                    "Release signing is not configured: android/key.properties " +
+                        "or its storeFile is missing, and this build would be " +
+                        "signed with the debug key. Restore the upload keystore " +
+                        "configuration, or pass -PallowDebugSignedRelease=true " +
+                        "for a local, non-distributable test build."
+                )
             }
         }
     }

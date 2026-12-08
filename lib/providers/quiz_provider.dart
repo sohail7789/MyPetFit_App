@@ -20,6 +20,15 @@ class _QuizDraft {
   final Map<String, Set<String>> multi = {};
   final Map<String, String> texts = {};
 
+  /// Whether these answers have already been turned into a report.
+  ///
+  /// A finished draft is kept — Back from the report returns to the filled-in
+  /// questionnaire — but it is no longer progress to resume. Without this,
+  /// skipping any optional question left the count below 45, and Home
+  /// offered "Continue assessment" beside the assessment just completed.
+  /// Cleared by any later edit, which makes it a draft again.
+  bool scored = false;
+
   bool get isEmpty =>
       categoryIndex == 0 && answers.isEmpty && multi.isEmpty && texts.isEmpty;
 
@@ -28,6 +37,7 @@ class _QuizDraft {
     'answers': answers.map((k, v) => MapEntry(k, v.id)),
     'multi': multi.map((k, v) => MapEntry(k, v.toList())),
     'texts': texts,
+    if (scored) 'scored': true,
   };
 
   /// Also parses the pre-per-pet payload, which carried these same keys at
@@ -70,6 +80,8 @@ class _QuizDraft {
     texts?.forEach((k, v) {
       if (v is String) draft.texts[k] = v;
     });
+
+    draft.scored = json['scored'] == true;
 
     return draft;
   }
@@ -157,7 +169,7 @@ class QuizProvider extends ChangeNotifier with CloudSync {
 
   /// True when an assessment is part-done and worth offering to resume.
   bool get hasResumableProgress =>
-      answeredCount > 0 && answeredCount < totalQuestions;
+      !_draft.scored && answeredCount > 0 && answeredCount < totalQuestions;
 
   /// Scored questions still unanswered in [index].
   int remainingInCategory(int index) {
@@ -260,6 +272,7 @@ class QuizProvider extends ChangeNotifier with CloudSync {
 
   void selectAnswer(String questionId, Answer answer) {
     _selectedAnswers[questionId] = answer;
+    _draft.scored = false;
     _persistProgress();
     notifyListeners();
   }
@@ -268,12 +281,14 @@ class QuizProvider extends ChangeNotifier with CloudSync {
   void toggleMultiAnswer(String questionId, Answer answer) {
     final picks = _multiAnswers.putIfAbsent(questionId, () => <String>{});
     if (!picks.remove(answer.id)) picks.add(answer.id);
+    _draft.scored = false;
     _persistProgress();
     notifyListeners();
   }
 
   void setTextFieldValue(String questionId, String value) {
     _textFieldValues[questionId] = value;
+    _draft.scored = false;
     _persistProgress();
     notifyListeners();
   }
@@ -342,6 +357,7 @@ class QuizProvider extends ChangeNotifier with CloudSync {
 
     _allHistory.insert(0, result);
     _trimHistoryFor(_activePetId);
+    _draft.scored = true;
 
     await _persist();
     notifyListeners();
@@ -424,6 +440,29 @@ class QuizProvider extends ChangeNotifier with CloudSync {
     notifyListeners();
   }
 
+  /// Keeps only the report [identity] names and drops every other record,
+  /// draft and queued write. Returns the pet that report belongs to, or null
+  /// when no such report exists — in which case nothing is kept at all.
+  ///
+  /// For the guest who chose Save report: that one report is what they asked
+  /// to carry into the account, so it is the only one that may reach it.
+  /// Memory is pruned synchronously, before the first await, for the same
+  /// reason [resetAll] clears it that way: the account restore that follows
+  /// sign-in must never see the records being dropped.
+  String? retainOnlyReport(String identity) {
+    clearPendingSyncs();
+    final kept = reportByIdentity(identity);
+    _drafts.clear();
+    _allHistory
+      ..clear()
+      ..addAll([?kept]);
+    _activePetId = kept?.petId;
+    _stampedLegacy = false;
+    notifyListeners();
+    _persistProgress();
+    return kept?.petId;
+  }
+
   /// Wipes both in-memory state and the persisted key. Called on sign-out.
   Future<void> resetAll() async {
     // Unsynced assessments belong to the account signing out.
@@ -475,7 +514,21 @@ class QuizProvider extends ChangeNotifier with CloudSync {
         if (draftsJson != null) {
           draftsJson.forEach((key, value) {
             if (value is Map<String, dynamic>) {
-              _drafts[key] = _QuizDraft.fromJson(value);
+              final draft = _QuizDraft.fromJson(value);
+              // Saved before drafts were marked as scored: one with every
+              // scored question answered, for a pet that already has a
+              // report, is the assessment that produced it — the
+              // questionnaire only lets a complete draft be scored.
+              if (!value.containsKey('scored') &&
+                  _allHistory.any((r) => (r.petId ?? _noPet) == key) &&
+                  healthCategories.every(
+                    (c) => c.scoredQuestions.every(
+                      (q) => draft.answers.containsKey(q.id),
+                    ),
+                  )) {
+                draft.scored = true;
+              }
+              _drafts[key] = draft;
             }
           });
         } else {

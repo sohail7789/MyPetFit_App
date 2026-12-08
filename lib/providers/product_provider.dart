@@ -24,8 +24,15 @@ class ProductProvider extends ChangeNotifier {
   String? get error => _error;
 
   Future<void> loadProducts() async {
+    // A retry tapped while a load is already running would start a second
+    // read whose result could land after, and over, the first.
+    if (_loading) return;
     try {
       _loading = true;
+      // A retry starts clean: without this, a load that failed once kept
+      // reporting the failure after a later load succeeded, so an empty but
+      // healthy catalogue still read "Couldn't load the shop".
+      _error = null;
 
       notifyListeners();
 

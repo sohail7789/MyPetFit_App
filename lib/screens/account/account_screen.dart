@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import '../../config/app_version.dart';
 import '../../config/assets.dart';
 import '../../config/routes.dart';
 import '../../config/theme.dart';
@@ -13,6 +14,7 @@ import '../../providers/theme_provider.dart';
 import '../../providers/pet_info_provider.dart';
 import '../../providers/quiz_provider.dart';
 import '../../providers/reminders_provider.dart';
+import '../../services/app_sharer.dart';
 import '../../services/crash_reporter.dart';
 import '../../services/reminder_scheduler.dart';
 import '../../widgets/app_button.dart';
@@ -28,6 +30,26 @@ import '../../widgets/sign_in_prompt.dart';
 /// addresses, account deletion) ask a guest to sign in when tapped.
 class AccountScreen extends StatelessWidget {
   const AccountScreen({super.key});
+
+  /// Opens the share sheet for an account; asks a guest to sign in first,
+  /// and the sheet then opens by itself once they have.
+  static void _shareApp(BuildContext context) {
+    if (!requireAccount(
+      context,
+      const PendingAuthAction.shareApp(destination: AppRoutes.account),
+      title: 'Sign in to share MyPetFit',
+    )) {
+      return;
+    }
+    final box = context.findRenderObject() as RenderBox?;
+    final origin = box == null || !box.hasSize
+        ? null
+        : box.localToGlobal(Offset.zero) & box.size;
+    AppSharer.share(origin: origin).catchError((Object error, StackTrace st) {
+      CrashReporter.report(error, st);
+      return false;
+    });
+  }
 
   /// Opens [route], asking a guest to sign in first.
   ///
@@ -213,6 +235,13 @@ class AccountScreen extends StatelessWidget {
                         onChanged: (mode) =>
                             context.read<ThemeProvider>().select(mode),
                       ),
+                      // Shares the app's store link. Not the report PDF,
+                      // which is shared from the report itself.
+                      SettingsTile(
+                        icon: Icons.ios_share_rounded,
+                        label: 'Share MyPetFit',
+                        onTap: () => _shareApp(context),
+                      ),
                     ],
                   ),
                   const SizedBox(height: 14),
@@ -268,12 +297,15 @@ class AccountScreen extends StatelessWidget {
                       onPressed: () => _logOut(context),
                     ),
                   const SizedBox(height: 14),
-                  Text(
-                    'MyPetFit v1.0 · Made with care for pets',
-                    textAlign: TextAlign.center,
-                    style: AppTheme.font(
-                      size: 12,
-                      color: context.c.placeholder,
+                  FutureBuilder<String?>(
+                    future: AppVersion.load(),
+                    builder: (context, snapshot) => Text(
+                      appVersionLabel(snapshot.data),
+                      textAlign: TextAlign.center,
+                      style: AppTheme.font(
+                        size: 12,
+                        color: context.c.placeholder,
+                      ),
                     ),
                   ),
                 ],
@@ -355,16 +387,30 @@ class _ProfileCard extends StatelessWidget {
               ],
             ),
           ),
-          GestureDetector(
-            onTap: onEdit,
-            child: Padding(
-              padding: const EdgeInsets.only(left: 8),
-              child: Text(
-                'Edit',
-                style: AppTheme.font(
-                  size: 13,
-                  weight: FontWeight.w700,
-                  color: context.c.actionText,
+          // The word alone was a ~40×18 dp target; the box around it gives
+          // the 48 dp minimum without changing how the card looks.
+          Semantics(
+            button: true,
+            child: GestureDetector(
+              onTap: onEdit,
+              behavior: HitTestBehavior.opaque,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    widthFactor: 1,
+                    heightFactor: 1,
+                    child: Text(
+                      'Edit',
+                      style: AppTheme.font(
+                        size: 13,
+                        weight: FontWeight.w700,
+                        color: context.c.actionText,
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -374,3 +420,9 @@ class _ProfileCard extends StatelessWidget {
     );
   }
 }
+
+/// The footer line under the Account screen. Without a version it reads
+/// cleanly rather than showing a guessed one.
+String appVersionLabel(String? version) => version == null
+    ? 'MyPetFit · Made with care for pets'
+    : 'MyPetFit v$version · Made with care for pets';

@@ -1,7 +1,7 @@
 name: mypetfit_app
 description: "Pet health assessment and product recommendation app"
 publish_to: 'none'
-version: 1.1.0+5
+version: 1.1.0+7
 
 environment:
   sdk: ^3.11.3
@@ -102,3 +102,6 @@ flutter:
     # embeds a single weight per Font, so it cannot use the variable build the
     # UI uses — these are wght=400 and wght=800 cut from the same file.
     - assets/pdf/
+    # Read at runtime for the version shown on the Account screen, so the
+    # label follows the `version:` line above instead of a second copy of it.
+    - pubspec.yaml

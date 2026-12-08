@@ -6,6 +6,7 @@ import '../../config/assets.dart';
 import '../../config/routes.dart';
 import '../../config/theme.dart';
 import '../../providers/quiz_provider.dart';
+import '../../widgets/back_fallback.dart';
 import '../../widgets/app_button.dart';
 import '../../widgets/design_image.dart';
 import 'widgets/question_card.dart';
@@ -67,57 +68,65 @@ class _QuizScreenState extends State<QuizScreen> {
     final remaining = quiz.remainingInCategory(index);
     final ready = remaining == 0;
 
-    return Scaffold(
-      backgroundColor: context.c.surface,
-      body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _Header(
-              progress: quiz.overallProgress,
-              answeredLabel: '${quiz.answeredCount} / ${quiz.totalQuestions}',
-              onBack: () => _back(quiz),
-            ),
-            _CategoryHeading(
-              index: index,
-              total: quiz.totalCategories,
-              title: category.name,
-            ),
-            Expanded(
-              child: ListView.separated(
-                controller: _scroll,
-                padding: const EdgeInsets.fromLTRB(22, 6, 22, 10),
-                itemCount: category.questions.length,
-                separatorBuilder: (_, _) => const SizedBox(height: 14),
-                itemBuilder: (context, i) {
-                  final question = category.questions[i];
-                  return QuestionCard(
-                    // Keyed so state is not reused across categories.
-                    key: ValueKey(question.id),
-                    question: question,
-                    number: offset + i + 1,
-                    isSelected: (a) => quiz.isOptionSelected(question, a),
-                    onSelect: (a) => question.isMulti
-                        ? quiz.toggleMultiAnswer(question.id, a)
-                        : quiz.selectAnswer(question.id, a),
-                    followValue: quiz.textFieldValueFor(question.id),
-                    onFollowChanged: question.hasFollowUp
-                        ? (v) => quiz.setTextFieldValue(question.id, v)
-                        : null,
-                  );
-                },
+    return BackFallback(
+      fallback: AppRoutes.home,
+      // System Back steps through categories exactly as the header does.
+      onBack: () {
+        _back(quiz);
+        return true;
+      },
+      child: Scaffold(
+        backgroundColor: context.c.surface,
+        body: SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _Header(
+                progress: quiz.overallProgress,
+                answeredLabel: '${quiz.answeredCount} / ${quiz.totalQuestions}',
+                onBack: () => _back(quiz),
               ),
-            ),
-            _Footer(
-              progress: quiz.overallProgress,
-              ready: ready,
-              label: quiz.isLastCategory ? 'See my score' : 'Next category',
-              blockedLabel: remaining == 1
-                  ? '1 question left'
-                  : '$remaining questions left',
-              onNext: () => _advance(quiz),
-            ),
-          ],
+              _CategoryHeading(
+                index: index,
+                total: quiz.totalCategories,
+                title: category.name,
+              ),
+              Expanded(
+                child: ListView.separated(
+                  controller: _scroll,
+                  padding: const EdgeInsets.fromLTRB(22, 6, 22, 10),
+                  itemCount: category.questions.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 14),
+                  itemBuilder: (context, i) {
+                    final question = category.questions[i];
+                    return QuestionCard(
+                      // Keyed so state is not reused across categories.
+                      key: ValueKey(question.id),
+                      question: question,
+                      number: offset + i + 1,
+                      isSelected: (a) => quiz.isOptionSelected(question, a),
+                      onSelect: (a) => question.isMulti
+                          ? quiz.toggleMultiAnswer(question.id, a)
+                          : quiz.selectAnswer(question.id, a),
+                      followValue: quiz.textFieldValueFor(question.id),
+                      onFollowChanged: question.hasFollowUp
+                          ? (v) => quiz.setTextFieldValue(question.id, v)
+                          : null,
+                    );
+                  },
+                ),
+              ),
+              _Footer(
+                progress: quiz.overallProgress,
+                ready: ready,
+                label: quiz.isLastCategory ? 'See my score' : 'Next category',
+                blockedLabel: remaining == 1
+                    ? '1 question left'
+                    : '$remaining questions left',
+                onNext: () => _advance(quiz),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -159,8 +168,7 @@ class _Header extends StatelessWidget {
                   value: value,
                   minHeight: 8,
                   backgroundColor: context.c.divider,
-                  valueColor:
-                      AlwaysStoppedAnimation<Color>(context.c.action),
+                  valueColor: AlwaysStoppedAnimation<Color>(context.c.action),
                 ),
               ),
             ),
@@ -227,10 +235,7 @@ class _CategoryHeading extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 5),
-                Text(
-                  title,
-                  style: context.t.h3.copyWith(height: 1.15),
-                ),
+                Text(title, style: context.t.h3.copyWith(height: 1.15)),
               ],
             ),
           ),
