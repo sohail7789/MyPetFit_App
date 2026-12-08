@@ -46,6 +46,14 @@ class LabeledField extends StatelessWidget {
   /// Defaults to the card surface for the active appearance.
   final Color? background;
 
+  /// Lines the caption and the placeholder may take before ending in an
+  /// ellipsis. One everywhere the copy is ours to keep short; the
+  /// questionnaire raises both, because its follow-up captions and hints are
+  /// client wording (e.g. "Date of last deworming / flea-tick treatment and
+  /// brand") that must be readable in full rather than cut off.
+  final int labelMaxLines;
+  final int hintMaxLines;
+
   const LabeledField({
     super.key,
     required this.label,
@@ -63,6 +71,8 @@ class LabeledField extends StatelessWidget {
     this.radius = AppTheme.radiusField,
     this.readOnlyValue,
     this.background,
+    this.labelMaxLines = 1,
+    this.hintMaxLines = 1,
   });
 
   @override
@@ -109,7 +119,7 @@ class LabeledField extends StatelessWidget {
                       ),
                     ],
             ),
-            maxLines: 1,
+            maxLines: labelMaxLines,
             overflow: TextOverflow.ellipsis,
             style: AppTheme.font(
               size: 10,
@@ -152,7 +162,7 @@ class LabeledField extends StatelessWidget {
                 // behind the box's bottom edge.
                 isCollapsed: false,
                 hintText: hint,
-                hintMaxLines: 1,
+                hintMaxLines: hintMaxLines,
                 hintStyle: valueStyle.copyWith(
                   color: context.c.placeholder,
                   fontWeight: FontWeight.w500,

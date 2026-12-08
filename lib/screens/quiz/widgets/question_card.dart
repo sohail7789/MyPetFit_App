@@ -111,6 +111,10 @@ class _QuestionCardState extends State<QuestionCard> {
             LabeledField(
               label: question.followLabel!,
               hint: question.followHint ?? '',
+              // Client wording, shown whole: the longer follow-up captions
+              // and hints were ending in an ellipsis on a phone.
+              labelMaxLines: 2,
+              hintMaxLines: 2,
               height: 48,
               controller: _follow,
               onChanged: widget.onFollowChanged,
