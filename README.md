@@ -17,10 +17,13 @@ same records on any device.
 ## Features
 
 **Assessment and scoring**
-- A 45-question health questionnaire across 9 categories. Categories 1–8 are
-  scored; category 9 is informational only.
+- A 45-question health questionnaire across 9 categories, defined in
+  `lib/data/questions_data.dart`. Categories 1–8 (40 questions) are scored;
+  category 9 (5 questions) is informational only and never affects the score.
 - Per-option scoring with an overall fitness percentage and a per-category
-  breakdown.
+  breakdown. The overall percentage is normalised between the lowest and
+  highest achievable totals — `(earned − min) / (max − min) × 100` — both
+  derived from the questionnaire data rather than hard-coded.
 - Progress is saved per pet, so a part-finished assessment can be resumed and
   switching pets does not carry answers across.
 
@@ -28,7 +31,7 @@ same records on any device.
 - A report card for each completed assessment, with the score, category
   breakdown and comparison against the pet's previous result.
 - Report history per pet, retained on-device and in Firestore.
-- Export to PDF, plus system share and print.
+- Export to a single-page A4 PDF, plus system share and print.
 
 **Analytics**
 - Trend graph across a pet's assessment history.
@@ -43,6 +46,10 @@ same records on any device.
 - Saved delivery addresses with a default address.
 
 **Accounts**
+- Guest mode: anyone can browse the shop, take the assessment and read the
+  resulting report without an account. Saving a report, PDF export, the cart,
+  pets, the owner profile, addresses and Share MyPetFit ask the guest to sign
+  in first, and only Save report carries the guest's report into the account.
 - Email/password sign-up and sign-in.
 - Google Sign-In.
 - Sign in with Apple.
@@ -94,9 +101,11 @@ storage.rules     Firebase Storage security rules
 
 ## Requirements
 
-- Flutter SDK with Dart `^3.11.3` (developed against Flutter 3.41.5, stable)
+- Flutter SDK with Dart `^3.11.3` (developed against Flutter 3.50.1 stable,
+  Dart 3.14.0)
 - **Android** — SDK levels follow the Flutter toolchain defaults for the
-  installed SDK; Java 17
+  installed SDK; Android Gradle Plugin 9.1.1, Gradle 9.3.1, Kotlin 2.4.20,
+  Java 17
 - **iOS** — deployment target 15.0, Xcode with CocoaPods
 
 ## Getting started
@@ -138,9 +147,11 @@ Debug builds require no additional setup beyond `local.properties`.
 
 Release builds are signed with an upload keystore configured through
 `android/key.properties`. Neither that file nor the keystore is committed — see
-[Release and signing](#release-and-signing). Without them the release build
-falls back to debug signing, so a local `flutter build apk --release` still
-works for testing.
+[Release and signing](#release-and-signing). Without them a release build
+stops with an error rather than producing a debug-signed artefact that Google
+Play would reject. For a local, non-distributable test build only, the guard
+can be bypassed with `-PallowDebugSignedRelease=true`; never use that for a
+build meant for Play.
 
 ## iOS
 
@@ -189,6 +200,12 @@ Release builds:
 flutter build appbundle --release   # Android — Play Store
 flutter build ipa --release         # iOS — App Store
 ```
+
+Both platforms take their version from the `version:` line in `pubspec.yaml`
+(`name+build`): the name becomes Android `versionName` and iOS
+`CFBundleShortVersionString`, the build number becomes Android `versionCode`
+and iOS `CFBundleVersion`. Each store rejects a build number it has already
+received, so raise the build number before every upload.
 
 ## Shop availability
 
